@@ -28,12 +28,21 @@
             "$ref": "#/$defs/ConsumesSql"
           },
           {
+            "$ref": "#/$defs/ConsumesGrpc"
+          },
+          {
+            "$ref": "#/$defs/ConsumesGraphql"
+          },
+          {
+            "$ref": "#/$defs/ConsumesSmithy"
+          },
+          {
             "$ref": "#/$defs/ImportEntry"
           }
         ]
       },
       "minItems": 1,
-      "description": "Root section of a standalone consumes file. Each entry is an inline `ConsumesHttp` (`type: http`), an inline `ConsumesMcp` (`type: mcp`), an inline `ConsumesSql` (`type: sql`), or an `ImportEntry` (with a `from` URI). Not allowed in a capability document: use `capability.consumes`."
+      "description": "Root section of a standalone consumes file. Each entry is an inline `ConsumesHttp` (`type: http`), an inline `ConsumesMcp` (`type: mcp`), an inline `ConsumesSql` (`type: sql`), `ConsumesGrpc` (`type: grpc`), `ConsumesGraphql` (`type: graphql`), `ConsumesSmithy` (`type: smithy`), or an `ImportEntry` (with a `from` URI). Not allowed in a capability document: use `capability.consumes`."
     },
     "exposes": {
       "type": "array",
@@ -268,6 +277,11 @@
       "type": "string",
       "description": "A binary size with a mandatory unit (`B`, `KiB`, `MiB`, or `GiB`), e.g. `512KiB`, `5MiB`, `1GiB`. The unit is required to avoid ambiguity (a bare number has no scale).",
       "pattern": "^\\d+(\\.\\d+)?(B|KiB|MiB|GiB)$"
+    },
+    "IsoDuration": {
+      "type": "string",
+      "description": "An ISO 8601 duration in days, hours, minutes and seconds, for example `P7D`, `PT12H` or `PT5M`.",
+      "pattern": "^P(?!$)(\\d+D)?(T(?=\\d)(\\d+H)?(\\d+M)?(\\d+(\\.\\d+)?S)?)?$"
     },
     "CacheScope": {
       "type": "string",
@@ -615,8 +629,40 @@
         },
         {
           "$ref": "#/$defs/MappedOutputParameterArray"
+        },
+        {
+          "$ref": "#/$defs/MappedOutputParameterSchemaRef"
         }
       ]
+    },
+    "MappedOutputParameterSchemaRef": {
+      "type": "object",
+      "description": "Mapped output shaped by a schema of the `definitions` of the same MCP adapter, REST adapter or aggregate, and bound by `mappings`: each key is a path in the schema (property names joined by `.`, `[]` for an array's items), each value the JSONPath `mapping` that node carries inline, relative exactly as inline. `mappings` may be left out only when the schema has nothing to bind (a scalar, an array whose items are not objects with properties, or an object without properties, bound by `mapping` alone). Every scalar, array and object without properties of the schema must be bound; an object with properties or array items may stay unbound. A binding the runtime never reads fails the load: the items of an array when they are objects with properties, anything below the items of nested arrays, and a `mapping` beside `schema:` on an output object or object items. It expands at load time to the inline mapped output, so `tools/list` and the REST contract are unchanged. Allowed as a call-mode output, its `items` and its `properties`.\n\n**Example**:\n```yaml\noutputParameters:\n  - type: array\n    mapping: \"$.ships\"\n    items:\n      schema: ship\n      mappings:\n        imo: \"$.imo_number\"\n        specs.tonnage: \"$.gross_tonnage\"\n        crew: \"$.crew\"\n        crew[].fullName: \"$.name\"\n```",
+      "properties": {
+        "schema": {
+          "$ref": "#/$defs/DefinitionName"
+        },
+        "mapping": {
+          "type": "string",
+          "description": "JsonPath expression selecting where the whole value is read, as an inline `mapping` on this output."
+        },
+        "mappings": {
+          "type": "object",
+          "description": "The mapping of each path of the schema: property names joined by `.`, with `[]` to step into an array's items (`crew[].fullName`), or `[]` alone for the items of an array schema.",
+          "propertyNames": {
+            "pattern": "^(?:\\[\\](?:\\[\\])*|[^.\\[\\]]+(?:\\[\\])*)(?:\\.[^.\\[\\]]+(?:\\[\\])*)*$"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "pattern": "^\\s*\\$"
+          },
+          "minProperties": 1
+        }
+      },
+      "required": [
+        "schema"
+      ],
+      "additionalProperties": false
     },
     "OrchestratedOutputParameterBase": {
       "type": "object",
@@ -888,9 +934,9 @@
       "type": "object",
       "description": "Information about the capability",
       "properties": {
-        "display": {
+        "title": {
           "type": "string",
-          "description": "The display name of the capability"
+          "description": "The human-readable title of the capability"
         },
         "description": {
           "type": "string",
@@ -923,12 +969,138 @@
           "items": {
             "$ref": "#/$defs/Person"
           }
+        },
+        "publisher": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9.-]+$",
+          "minLength": 1,
+          "maxLength": 150,
+          "description": "Reverse-DNS prefix of the publisher, such as `io.naftiko` or `com.example`. MCP Server Cards name each server `<publisher>/<namespace>`, as SEP-2127 requires a name with exactly one slash."
+        },
+        "websiteUrl": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https?://",
+          "description": "Home page or documentation of the capability. Published on the MCP Server Cards of its servers, unless a card sets its own."
+        },
+        "repositoryUrl": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https?://",
+          "description": "URL of the capability's source repository. Published as `repository` on the MCP Server Cards of its servers when the host is github.com, gitlab.com or bitbucket.org, unless a card sets its own."
+        },
+        "icons": {
+          "type": "array",
+          "description": "Icons a client may show for the capability. Published on the MCP Server Cards of its servers, unless a card sets its own. Prefer icons served from the same origin as the server, or from a host clients trust.",
+          "items": {
+            "$ref": "#/$defs/Icon"
+          },
+          "minItems": 1
         }
       },
       "required": [
-        "display",
+        "title",
         "description"
       ],
+      "additionalProperties": false
+    },
+    "Icon": {
+      "type": "object",
+      "description": "An icon, in the shape of the MCP `Icon`.",
+      "properties": {
+        "src": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^(https?:|data:)",
+          "description": "Image URL: `https:` (or `http:` for local development) or a `data:` URI."
+        },
+        "mimeType": {
+          "type": "string",
+          "description": "Image media type, such as `image/png` or `image/svg+xml`."
+        },
+        "sizes": {
+          "type": "array",
+          "description": "Sizes the image fits, such as `48x48`, or `any` for a scalable image.",
+          "items": {
+            "type": "string",
+            "pattern": "^(\\d+x\\d+|any)$"
+          },
+          "minItems": 1
+        },
+        "theme": {
+          "type": "string",
+          "enum": [
+            "light",
+            "dark"
+          ],
+          "description": "The background the icon is designed for."
+        }
+      },
+      "required": [
+        "src"
+      ],
+      "additionalProperties": false
+    },
+    "McpServerCard": {
+      "type": "object",
+      "description": "MCP Server Card (SEP-2127, extension `io.modelcontextprotocol/server-card`). Declaring it, even as `card: {}`, serves a static JSON description of this server at `GET <path>/server-card`, which clients read before they open a session: its name, version, endpoint, the headers its authentication expects (never their values) and the protocol versions it speaks. The engine generates every field from `info` and this exposes entry; a field set here replaces the generated value for this server only. Not allowed with `transport: stdio`.",
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9.-]+/[a-zA-Z0-9._-]+$",
+          "minLength": 3,
+          "maxLength": 200,
+          "description": "Server name in reverse-DNS form with exactly one slash, such as `io.naftiko/shipyard-tools`. Default: `<info.publisher>/<namespace>`; one of the two is required."
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255,
+          "description": "Published server version, such as `1.4.0`. Default: `info.version`; one of the two is required. A version range such as `^1.2.3` is rejected. Also returned as `serverInfo.version`."
+        },
+        "url": {
+          "type": "string",
+          "pattern": "^(https?://|\\{\\{\\s*[A-Za-z_][A-Za-z0-9_.-]*\\s*\\}\\}$)([^{]|\\{(?!\\{)|\\{\\{\\s*[A-Za-z_][A-Za-z0-9_.-]*\\s*\\}\\})*$",
+          "description": "Fixed public URL of the MCP endpoint, the same for every client, such as a canonical URL behind several gateways. Rarely needed, and never written in the capability: its value comes from `binds`, injected at deploy time, as `{{PUBLIC_MCP_URL}}` or `https://{{PUBLIC_HOST}}/mcp`, resolved once at load. Each placeholder is a plain `{{NAME}}` (or `{{namespace.NAME}}`) naming one key declared in `binds`: a section, an unescaped tag, a whole bind namespace or an unbound placeholder fails the load, and so does a URL that carries user information (`user:password@`), which a public card would publish. Default: with `authentication: oauth2`, its `resource`, the canonical URI of the server that the Protected Resource Metadata publishes and the audience check validates (when the `resource` is a parent of the adapter's `path`, such as `https://mcp.example.com` for `path: /mcp`, the card publishes its scheme and authority followed by `path`, so the URL is always the endpoint); otherwise the origin each client fetched the card from, that is the scheme and `Host` the engine receives (or `X-Forwarded-Proto` and `X-Forwarded-Host` from a peer that `trust: forwarded` trusts), followed by `path`. Behind a proxy that rewrites `Host` (nginx's default `proxy_set_header Host $proxy_host` publishes the upstream address, such as `http://127.0.0.1:3001/mcp`) or that terminates TLS (the card then says `http://`), use `trust: forwarded` with the `X-Forwarded-*` headers of the gateway, or `authentication: oauth2`, whose `resource` is then the URL, or else set `url` from `binds`; otherwise the card repeats an internal address."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Human-readable name. Default: `info.title`."
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Short description, at most 100 characters. Default: the exposes entry's `description`; a longer one must be shortened here, as the engine never truncates it."
+        },
+        "websiteUrl": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https?://",
+          "description": "Home page of this server. Default: `info.websiteUrl`."
+        },
+        "repositoryUrl": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https?://",
+          "description": "Source repository of this server. Default: `info.repositoryUrl`."
+        },
+        "icons": {
+          "type": "array",
+          "description": "Icons of this server. Replaces `info.icons` whole.",
+          "items": {
+            "$ref": "#/$defs/Icon"
+          },
+          "minItems": 1
+        },
+        "authenticated": {
+          "type": "boolean",
+          "default": false,
+          "description": "Serve the card only to the callers the MCP endpoint admits: behind this server's `authentication`, with the same credentials as the MCP endpoint, or, under `trust: forwarded` without `authentication`, behind the trusted peer check. For deployments where only known clients should learn the server exists. Default: `false`, a public card, as SEP-2127 intends, which registries and crawlers can read. No effect without `authentication` or `trust: forwarded`."
+        }
+      },
       "additionalProperties": false
     },
     "Person": {
@@ -997,7 +1169,7 @@
         },
         "consumes": {
           "type": "array",
-          "description": "Consumed client adapters. Inline `ConsumesHttp`, `ConsumesMcp` or `ConsumesSql` entries, or `ImportEntry` references to a shared consumes file.",
+          "description": "Consumed client adapters. Inline `ConsumesHttp`, `ConsumesMcp`, `ConsumesSql`, `ConsumesGrpc`, `ConsumesGraphql` or `ConsumesSmithy` entries, or `ImportEntry` references to a shared consumes file.",
           "items": {
             "oneOf": [
               {
@@ -1008,6 +1180,15 @@
               },
               {
                 "$ref": "#/$defs/ConsumesSql"
+              },
+              {
+                "$ref": "#/$defs/ConsumesGrpc"
+              },
+              {
+                "$ref": "#/$defs/ConsumesGraphql"
+              },
+              {
+                "$ref": "#/$defs/ConsumesSmithy"
               },
               {
                 "$ref": "#/$defs/ImportEntry"
@@ -1056,9 +1237,9 @@
       "type": "object",
       "description": "A domain aggregate grouping reusable flows. Adapters reference these flows via ref.",
       "properties": {
-        "display": {
+        "title": {
           "type": "string",
-          "description": "Human-readable name for this aggregate (e.g. 'Forecast')."
+          "description": "Human-readable title for this aggregate (e.g. 'Forecast')."
         },
         "namespace": {
           "$ref": "#/$defs/IdentifierKebab",
@@ -1081,7 +1262,7 @@
         }
       },
       "required": [
-        "display",
+        "title",
         "flows"
       ],
       "additionalProperties": false
@@ -1103,6 +1284,9 @@
         },
         "semantics": {
           "$ref": "#/$defs/Semantics"
+        },
+        "upload": {
+          "$ref": "#/$defs/FlowUpload"
         },
         "outputMediaType": {
           "type": "string",
@@ -1214,6 +1398,99 @@
       ],
       "additionalProperties": false
     },
+    "FlowUpload": {
+      "type": "object",
+      "description": "**Experimental.** Stores the file inputs (`type: file`) of this flow in an upstream that issues presigned upload URLs, such as an object store, so their bytes never pass through Ikanos. Over MCP (draft files extension, `files` on the exposes block), a client that declares `upload` and calls the tool with a file's metadata and no `data` gets an `upload_required` result: one target per file, from `presign`, with `credentials: omit`, and a sealed `requestState`. It sends the bytes there, then retries the same call with that `requestState`; `verify` confirms each file arrived, with its declared size and an accepted type, and the flow runs. A file sent inline (or through REST `multipart/form-data`) is stored the same way by Ikanos before the flow runs. Either way, the flow sees each file without `data` and with an `uploadId`, the server-chosen name of the stored object (`{{report.uploadId}}`). Unless the flow's `semantics` say it is `idempotent` or `safe`, a `requestState` runs the tool at most once, within one process: the record of used states is in memory, so with several replicas a retry sent to another one can run the flow again (a shared store is tracked in #1238). Ikanos never removes an object that fails verification, so presign into a staging location with a lifecycle rule that deletes unconfirmed objects. Ikanos itself sends a file that arrives inline to the presigned URL, and refuses an address that is not globally reachable (private, loopback, link-local) unless an operator allowlist (`files.allowedOrigins`) names it.",
+      "properties": {
+        "presign": {
+          "$ref": "#/$defs/FlowUploadPresign"
+        },
+        "verify": {
+          "$ref": "#/$defs/FlowUploadVerify"
+        }
+      },
+      "required": [
+        "presign",
+        "verify"
+      ],
+      "additionalProperties": false
+    },
+    "FlowUploadPresign": {
+      "type": "object",
+      "description": "**Experimental.** The consumed operation that returns a presigned upload URL for one file. Its `with` values are resolved against the call's arguments, where the file argument has `id`, `name`, `mimeType`, `size`, `uploadId` and `uploadExpiresIn`: the seconds left until the `requestState` expires, less 30 seconds for clock skew, which the target must not outlive (map it to the presigner's expiry parameter, such as `{{scan.uploadExpiresIn}}`). Its JSON response carries the URL (an absolute `https` URL, or `http` on a loopback host), the headers the client sends with its `PUT`, and when the URL expires, where the JsonPath expressions below say.",
+      "properties": {
+        "call": {
+          "type": "string",
+          "description": "The consumed operation, as {namespace}.{operation}.",
+          "pattern": "^[a-zA-Z0-9-]+\\.[a-zA-Z0-9-_.]+$"
+        },
+        "with": {
+          "$ref": "#/$defs/WithInjector"
+        },
+        "url": {
+          "type": "string",
+          "default": "$.url",
+          "description": "JsonPath of the upload URL in the response. Default: `$.url`."
+        },
+        "headers": {
+          "type": "string",
+          "description": "JsonPath of an object of header names to string values the client sends with the transfer, such as a signed `Content-Type`. `Authorization`, `Cookie`, `Host` and the other headers a client may not set are refused."
+        },
+        "expiresAt": {
+          "type": "string",
+          "description": "JsonPath of when the URL expires, an ISO 8601 timestamp with an offset, sent in UTC. Required: a URL that expires after the `requestState`, or an answer without a timestamp Ikanos can parse (epoch seconds, for example), is refused (the call gets an error result), since a presigned URL cannot be revoked and a target must not outlive its `requestState`. Ask the presigner for a URL valid for `uploadExpiresIn` seconds. Ikanos never removes an object that fails verification, so presign into a staging location with a lifecycle rule that deletes unconfirmed objects, and move or finalize it from the flow."
+        }
+      },
+      "required": [
+        "call",
+        "expiresAt"
+      ],
+      "additionalProperties": false
+    },
+    "FlowUploadVerify": {
+      "type": "object",
+      "description": "**Experimental.** The consumed operation that confirms the bytes of one file arrived, such as a `HEAD` on the stored object, resolved like `presign`. A successful answer must report the size the client declared and, when the input declares `accept`, an accepted media type; otherwise the call is answered with an error result and the flow does not run. When the input declares `accept`, `peek` is required: Ikanos reads the leading bytes of the stored object through it and refuses a file whose bytes do not fit the type `accept` allows (a client labels its own file, so the `Content-Type` of the stored object is not enough). `size` and `mimeType` are the stored size and type. Ikanos never removes an object that fails verification: presign into a staging location with a lifecycle rule that deletes unconfirmed objects.",
+      "properties": {
+        "call": {
+          "type": "string",
+          "description": "The consumed operation, as {namespace}.{operation}.",
+          "pattern": "^[a-zA-Z0-9-]+\\.[a-zA-Z0-9-_.]+$"
+        },
+        "with": {
+          "$ref": "#/$defs/WithInjector"
+        },
+        "size": {
+          "type": "string",
+          "description": "JsonPath of the stored size in bytes in the JSON response. Default: the `Content-Length` header."
+        },
+        "mimeType": {
+          "type": "string",
+          "description": "JsonPath of the stored media type in the JSON response. Default: the `Content-Type` header, which is the client's own label for the bytes."
+        },
+        "peek": {
+          "type": "object",
+          "description": "**Experimental.** The consumed operation that reads the leading bytes of the stored object with a ranged `GET` (a `Range: bytes=0-8191` header), resolved like `presign`. The operation declares `outputRawFormat: binary`; an answer larger than 8192 bytes is refused, so the storage must honour the range. Required when the input declares `accept`.",
+          "properties": {
+            "call": {
+              "type": "string",
+              "description": "The consumed operation, as {namespace}.{operation}.",
+              "pattern": "^[a-zA-Z0-9-]+\\.[a-zA-Z0-9-_.]+$"
+            },
+            "with": {
+              "$ref": "#/$defs/WithInjector"
+            }
+          },
+          "required": [
+            "call"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "call"
+      ],
+      "additionalProperties": false
+    },
     "Semantics": {
       "type": "object",
       "description": "Transport-neutral behavioral metadata for an invocable unit. Used for design-time tooling and adapter derivations (e.g. MCP hints).",
@@ -1291,7 +1568,7 @@
         },
         "maxBinarySize": {
           "$ref": "#/$defs/BinarySize",
-          "description": "Maximum allowed binary response size before buffering. Accepts sizes like '512KiB', '10MiB', '1GiB'. Default: 10MiB. Can be overridden per consumed operation via `maxBinarySize`."
+          "description": "Maximum size of a binary response. An upstream body nothing read yet is streamed on as it arrives: one that advertises a larger size is refused with 500 before anything is sent, and one that grows past it without advertising its size is cut off: the client sees a `200` status line and an aborted transfer, never a `500` and never a cleanly truncated body. A body already read (by a step or a mapping) is buffered up to it, and so is an answer inside rounds of input requests; a durable task refuses a binary call step. Accepts sizes like '512KiB', '10MiB', '1GiB'. Default: 10MiB. Can be overridden per consumed operation via `maxBinarySize`."
         },
         "ttlMs": {
           "type": "integer",
@@ -1306,7 +1583,10 @@
         "maxRequestsInProgress": {
           "type": "integer",
           "minimum": 1,
-          "description": "How many requests the adapter works on at once. Past it, a request gets an immediate 503 with Retry-After, before any work is done, so an overload slows clients down instead of taking the adapter down. Default: 16 per CPU available to the engine. Lower it for operations that reshape large answers, raise it for operations that mostly wait on a slow upstream. The engine gives Jetty enough threads for it. Ignored by the stdio transport."
+          "description": "How many requests the adapter works on at once. Past it, a request gets an immediate 503 with Retry-After, before any work is done, so an overload slows clients down instead of taking the adapter down. Default: 16 per CPU available to the engine. Lower it for operations that reshape large answers, raise it for operations that mostly wait on a slow upstream. Each request runs on its own virtual thread, so no thread pool caps the requests below this limit. A streamed binary answer (`outputRawFormat: binary`) is written after the request is over for this limit, for the span and for the request metric: a slow-reading client holds an upstream connection without being counted, and a transfer cut at `maxBinarySize` shows only in the Restlet log. Ignored by the stdio transport."
+        },
+        "files": {
+          "$ref": "#/$defs/RestFiles"
         },
         "definitions": {
           "$ref": "#/$defs/RestDefinitions",
@@ -1383,7 +1663,7 @@
         "maxRequestsInProgress": {
           "type": "integer",
           "minimum": 1,
-          "description": "How many requests the adapter works on at once. Past it, a request gets an immediate 503 with Retry-After, before any work is done, so an overload slows clients down instead of taking the adapter down. Default: 16 per CPU available to the engine. Lower it for operations that reshape large answers, raise it for operations that mostly wait on a slow upstream. The engine gives Jetty enough threads for it. Ignored by the stdio transport."
+          "description": "How many requests the adapter works on at once. Past it, a request gets an immediate 503 with Retry-After, before any work is done, so an overload slows clients down instead of taking the adapter down. Default: 16 per CPU available to the engine. Lower it for operations that reshape large answers, raise it for operations that mostly wait on a slow upstream. Each request runs on its own virtual thread, so no thread pool caps the requests below this limit. Ignored by the stdio transport."
         },
         "ttlMs": {
           "type": "integer",
@@ -1414,6 +1694,12 @@
         "hints": {
           "$ref": "#/$defs/McpToolHints",
           "description": "Default hints for every tool of this server. Each field is resolved on its own, from the most specific source to the broadest: the tool's own `hints`, then the hints derived from the `semantics` of the aggregate flow for a tool with `ref`, then these server `hints`. A tool only declares the fields that differ. A tool that declares `destructive: true` without its own `readOnly` resolves `readOnly` to `false`, so it is never advertised as read-only. The resolved hints are what `tools/list` advertises."
+        },
+        "card": {
+          "$ref": "#/$defs/McpServerCard"
+        },
+        "files": {
+          "$ref": "#/$defs/McpFiles"
         },
         "toolSearch": {
           "$ref": "#/$defs/McpToolSearch",
@@ -1493,6 +1779,11 @@
               {
                 "required": [
                   "authorization"
+                ]
+              },
+              {
+                "required": [
+                  "card"
                 ]
               }
             ]
@@ -1591,6 +1882,136 @@
           "authentication"
         ]
       }
+    },
+    "FilesAllowedOrigins": {
+      "type": "array",
+      "description": "A list of origins (`scheme://host[:port]`, `http` or `https`, without a path, query, fragment or user info; at least one, each once). The host is written in ASCII, so an internationalized name must be given in punycode (`xn--...`), and it may not contain an underscore: such an entry is refused with a pattern mismatch. Scheme and host compare without case, and a default port (`443` for `https`, `80` for `http`) may be left out.",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^[hH][tT][tT][pP][sS]?://([A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*|\\[[0-9A-Fa-f:.]+\\])(:[0-9]{1,5})?/?$"
+      }
+    },
+    "McpFiles": {
+      "type": "object",
+      "description": "**Experimental.** Opts this adapter into the draft MCP files extension (`io.modelcontextprotocol/files`), whose shape may still change. With this block, `server/discover` advertises the extension with `maxInlineBytes`, plus `upload` when a tool takes files out of band: its flow declares `upload`, or it takes a file on an adapter that declares `uploads.hosted` (`download` is a client setting), and a `tools/call` request that declares `download` in its `io.modelcontextprotocol/clientCapabilities` gets large files as download targets, listed in the result's `_meta[\"io.modelcontextprotocol/files\"].downloads` with a text summary in `content`, instead of inline base64. A request that does not declare `download` gets the inline result as before. With `uploads` settings (defaults apply when it is left out), a tool whose input is `type: file` takes the file inline in its arguments, up to `maxInlineBytes` per request. Downloaded files come from two sources: a binary tool result (`outputRawFormat: binary`) larger than `downloads.inlineThreshold` is served once from a short-lived link on this adapter (`credentials: include`: the link takes the same authentication as the MCP endpoint, HTTP transport only), and a tool that declares `download` returns the URL its consumed API already gives (`credentials: omit`). Limits of hosted links: a link is served only by the replica that issued it, so replicas behind a load balancer need session affinity; files wait in one bounded in-memory store per process (at most 1/8 of the heap and 256 MiB, a quarter of its bytes and of its files per caller, where a caller is the `oauth2` subject or client, or the forwarded identity (`trust: forwarded`); with no authentication, `bearer`, `basic` or a query `apikey`, all callers of the adapter share one quarter, and a result larger than the quarter is always returned inline), and a result that does not fit is returned inline; and a client resends only the `Authorization` header and the query string of the MCP address, so links are issued with no `authentication`, `bearer`, `basic`, `oauth2` or an `apikey` in the query, and results stay inline behind an `apikey` in another header or `digest`. Without this block, nothing changes.",
+      "properties": {
+        "downloads": {
+          "$ref": "#/$defs/McpFileDownloads"
+        },
+        "uploads": {
+          "$ref": "#/$defs/McpFileUploads"
+        },
+        "allowedOrigins": {
+          "$ref": "#/$defs/FilesAllowedOrigins",
+          "description": "The origins (`scheme://host[:port]`, such as `https://my-bucket.s3.eu-west-1.amazonaws.com`; the host in ASCII, so an internationalized name is written in punycode, and without an underscore) that the targets this adapter returns with `credentials: omit` may point to: the presigned URLs of a flow's `upload`, and the URLs of a tool's `download`. The client sends such a target no credential, and its host approves the tool call before it sees the target, so the adapter refuses any other: a presigned upload URL outside the list is an error result, before any target is returned, and so is a URL outside it in the output of a tool that declares `download`, whatever its scheme and whether or not the request declared `download`: the mapped output that would carry it is never returned. Scheme and host compare without case, and a default port (`443` for `https`, `80` for `http`) may be left out. Targets hosted on the adapter itself (`credentials: include`) are not affected. Listing an origin also lets the engine's own transfer of an inline file (a file sent inline to a flow that declares `upload`, which Ikanos stores with the presigned URL it asked for) go to that origin over `http` or at a private or loopback address, which that transfer refuses by default (it must be `https` and resolve only to globally reachable addresses). That holds for the flow wherever it runs, a REST operation included, and when several adapters share the flow, one adapter listing the origin is enough. Without it, any `https` target is returned and that transfer keeps its default."
+        }
+      },
+      "additionalProperties": false
+    },
+    "McpFileUploads": {
+      "type": "object",
+      "description": "**Experimental.** File inputs (`type: file`) of `tools/call`. `server/discover` advertises `maxInlineBytes`, and a tool argument carries the file's bytes in base64 in its `data`. A tool whose flow declares `upload` also takes files out of band, through presigned URLs (`upload_required`). With `hosted: true`, every other tool that takes a file takes it out of band too, on the adapter itself. `server/discover` advertises `upload` when at least one tool takes files out of band. For any other tool, a non-empty file without `data` is refused with an error result.",
+      "properties": {
+        "maxInlineBytes": {
+          "$ref": "#/$defs/BinarySize",
+          "default": "1MiB",
+          "description": "The largest total decoded size of the inline files of one `tools/call` request, advertised in bytes as `maxInlineBytes`. A request over it is answered with an error result, without running the tool. Each file is also bounded by its input's `maxSize`. Default: `1MiB`."
+        },
+        "hosted": {
+          "type": "boolean",
+          "default": false,
+          "description": "Host out-of-band uploads on the adapter. A tool that takes a file, and whose flow declares no `upload`, answers a file sent without `data` with an `upload_required` target on the adapter's own origin: `path: /files/<token>` under the MCP address, `method: PUT`, `credentials: include`, so the client authenticates the upload as it does its MCP requests. Only the caller of the tool may send the bytes, once, with the declared `Content-Type` and exactly the declared size. On the retry, the size, the type (the bytes are checked against what `accept` allows, extensions included, for the types Ikanos recognizes) and the `digest`, when given, are checked; the tool then sees the file as if it had been sent inline (`{{report.data}}`). The bytes stay until the `requestState` expires, then are purged, so a retry that is refused or repeated finds them; the `requestState` is single use unless the tool's resolved hints say it is `readOnly` or `idempotent`. Kept in memory, on the replica that issued the target: replicas need session affinity for the whole call, the retry included (a shared store is tracked in #1238). Not available on stdio, nor with an `authentication` a client does not resend on such a target: anything but none, `bearer`, `basic`, `oauth2` or a query `apikey` (so a header `apikey` or `digest`) makes the adapter fail to load. Default: `false`."
+        },
+        "quota": {
+          "$ref": "#/$defs/BinarySize",
+          "default": "100MiB",
+          "description": "The most bytes the adapter keeps for hosted uploads at once, counted from the moment a target is issued, at the file's declared size, until the bytes are deleted or expire. They also come out of the process-wide memory budget that hosted download links share (1/8 of the maximum heap, at most 256 MiB), whatever this quota says: a quota above that budget logs a warning at load. A caller the adapter can tell apart (`oauth2`, or a `trust: forwarded` identity) holds at most a quarter of the budget; without caller identity (no authentication, `bearer`, `basic`, `apikey`), every request is the same caller, so only the budget's total and this quota apply. The quota counts the stored bytes only: while a hosted tool runs, those bytes are still held, plus a base64 copy of the file (4/3 of its size) in the arguments and the rendered and decoded request body, so a running call needs about 2 to 3 times the file size more, transiently, which the quota and the budget do not count. A call whose files do not fit gets an error result, before any target is issued. Default: `100MiB`."
+        },
+        "ttl": {
+          "$ref": "#/$defs/IsoDuration",
+          "not": { "pattern": "^P(0+D)?(T(0+H)?(0+M)?(0+(\\.0+)?S)?)?$" },
+          "default": "PT5M",
+          "description": "How long a hosted upload target accepts its `PUT`, as a positive ISO 8601 duration (`PT0S` is refused), sent as the target's `expiresAt`. The `requestState` lives 10 minutes, or this `ttl` plus 5 minutes for the retry when that is longer, and the target never goes past its expiry; the bytes are kept until the state expires, so a repeated retry of a tool safe to run twice finds them, and purged afterwards. Default: `PT5M`."
+        }
+      },
+      "additionalProperties": false
+    },
+    "McpFileDownloads": {
+      "type": "object",
+      "description": "**Experimental.** Download targets for binary tool results. Limits of hosted links: a link is served only by the replica that issued it, so replicas behind a load balancer need session affinity; files wait in one bounded in-memory store per process (at most 1/8 of the heap and 256 MiB, a quarter of its bytes and of its files per caller, where a caller is the `oauth2` subject or client, or the forwarded identity (`trust: forwarded`); with no authentication, `bearer`, `basic` or a query `apikey`, all callers of the adapter share one quarter, and a result larger than the quarter is always returned inline), and a result that does not fit is returned inline; and a client resends only the `Authorization` header and the query string of the MCP address, so links are issued with no `authentication`, `bearer`, `basic`, `oauth2` or an `apikey` in the query, and results stay inline behind an `apikey` in another header or `digest`.",
+      "properties": {
+        "inlineThreshold": {
+          "$ref": "#/$defs/BinarySize",
+          "default": "1MiB",
+          "description": "A binary tool result larger than this is returned as a download target to a client that declares `download`; a smaller one stays inline. Default: `1MiB`."
+        },
+        "ttl": {
+          "$ref": "#/$defs/IsoDuration",
+          "not": { "pattern": "^P(0+D)?(T(0+H)?(0+M)?(0+(\\.0+)?S)?)?$" },
+          "default": "PT5M",
+          "description": "How long the link of a hosted download stays valid, as a positive ISO 8601 duration (for example `PT5M` or `PT30S`; a zero one, such as `PT0S`, is refused). The link serves the file once, to the caller of the tool, and its end is sent as the target's `expiresAt`. Default: `PT5M`."
+        }
+      },
+      "additionalProperties": false
+    },
+    "McpToolDownload": {
+      "type": "object",
+      "description": "**Experimental.** Says that this tool's mapped output describes a file that the consumed API already serves, such as a presigned storage URL. Each field names a top-level property of the tool's mapped JSON output. When the `tools/call` request declares `download`, the tool returns that file as a download target with `credentials: omit`, and a text summary in `content`, instead of the mapped output; otherwise it returns the mapped output as before. Needs `files` on the exposes block. A tool that declares it advertises no `outputSchema`, since its result can be a file.",
+      "properties": {
+        "url": {
+          "type": "string",
+          "description": "The output property that carries the absolute `https` URL of the file. An output without it, or with another scheme, is returned as the mapped output."
+        },
+        "size": {
+          "type": "string",
+          "description": "The output property that carries the file size in bytes, a non-negative integer. An output without it is returned as the mapped output."
+        },
+        "mimeType": {
+          "type": "string",
+          "description": "The output property that carries the media type of the file. Default: `application/octet-stream`."
+        },
+        "name": {
+          "type": "string",
+          "description": "The output property that carries the file name."
+        },
+        "expiresAt": {
+          "type": "string",
+          "description": "The output property that carries when the URL expires, as an ISO 8601 timestamp with an offset. It is sent in UTC; a value that is not such a timestamp is left out of the target."
+        }
+      },
+      "required": [
+        "url",
+        "size"
+      ],
+      "additionalProperties": false
+    },
+    "RestFiles": {
+      "type": "object",
+      "description": "**Experimental.** File settings of this REST adapter. File inputs (`type: file`) need no setting here: an operation whose flow takes a file reads a `multipart/form-data` body, bounded by `maxBinarySize`.",
+      "properties": {
+        "allowedOrigins": {
+          "$ref": "#/$defs/FilesAllowedOrigins",
+          "description": "The origins (`scheme://host[:port]`, such as `https://my-bucket.s3.eu-west-1.amazonaws.com`; the host in ASCII, so an internationalized name is written in punycode, and without an underscore) that the URL of an operation's `download` may point to. A URL on any other origin, whatever its scheme, is answered `502` and never sent: neither as a redirect nor in the mapped output that carries it. Scheme and host compare without case, and a default port (`443` for `https`, `80` for `http`) may be left out. The presigned URL Ikanos itself sends an inline file to (a flow's `upload`) is not affected. Without it, any `https` URL is a redirect."
+        }
+      },
+      "additionalProperties": false
+    },
+    "RestOperationDownload": {
+      "type": "object",
+      "description": "**Experimental.** Says that this operation's mapped output describes a file that the consumed API already serves, such as a presigned storage URL. The operation answers `303 See Other` with the URL in `Location` and `Cache-Control: no-store`, so the client fetches the file from where it is stored and the bytes never pass through Ikanos. An output that is not a JSON object, or whose property is not an absolute `https` URL without user info, is returned as it is, with a warning in the log. An operation answered through input requests (rounds) returns its output instead of a redirect, since a round keeps only a status and a body; `files.allowedOrigins` still refuses a URL on another origin there.",
+      "properties": {
+        "url": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The top-level property of the mapped JSON output that carries the absolute `https` URL of the file. Only `url` is carried: a redirect has a location and nothing else, and the storage sends the file's own `Content-Length`, `Content-Type` and `Content-Disposition` and enforces the URL's own expiry, so the `size`, `mimeType`, `name` and `expiresAt` of an MCP download target are not accepted here."
+        }
+      },
+      "required": [
+        "url"
+      ],
+      "additionalProperties": false
     },
     "McpToolSearch": {
       "type": "object",
@@ -1721,9 +2142,9 @@
       "type": "object",
       "description": "An MCP tool definition. Each tool maps to one or more consumed operations. A tool that declares none of `call`, `steps`, `ref` or mock `outputParameters` calls the consumed operation (an HTTP operation or a consumed MCP tool) with the same name as the tool: exactly one consumed namespace must have one, or the capability fails to load.",
       "properties": {
-        "display": {
+        "title": {
           "type": "string",
-          "description": "Human-readable display name of the tool. Mapped to MCP 'title' in tools/list responses."
+          "description": "Human-readable title of the tool. Mapped to MCP 'title' in tools/list responses."
         },
         "tags": {
           "type": "array",
@@ -1786,6 +2207,9 @@
         },
         "ui": {
           "$ref": "#/$defs/McpToolUi"
+        },
+        "download": {
+          "$ref": "#/$defs/McpToolDownload"
         },
         "authorization": {
           "$ref": "#/$defs/Authorization",
@@ -1982,7 +2406,7 @@
               "app"
             ]
           },
-          "description": "Who may call the tool. Host-enforced hint, not access control. When omitted, the host default (model and app) applies."
+          "description": "Who may call the tool. When omitted, the host default (model and app) applies. A tool without 'model' is app-only: Ikanos lists it in tools/list only for a request that declares the io.modelcontextprotocol/ui extension with the text/html;profile=mcp-app view type in its mimeTypes, and the host hides it from the model. It stays callable by name through tools/call, whoever calls. Not access control: any client can declare the extension, so protect the tool with 'authorization'."
         }
       },
       "required": [
@@ -1990,26 +2414,41 @@
       ],
       "additionalProperties": false
     },
-    "McpToolInputParameter": {
+    "McpToolInputParameterBase": {
       "type": "object",
       "description": "Declares an input parameter for an MCP tool. These become properties in the tool's JSON Schema input definition. Either declared inline (`type`, `description`, ...) or shaped by a schema of the adapter's or aggregate's `definitions` (`schema`, `description`, and optionally `required` and `default`).",
       "properties": {
         "type": {
           "type": "string",
-          "description": "The expected data type of the parameter. Defaults to `string`, so a string parameter can leave it out. Caller values are checked against it: a string is always accepted, a number or boolean is written as text for `string`, and any other mismatch (for example an object for `string`) fails the call.",
+          "description": "The expected data type of the parameter. Defaults to `string`, so a string parameter can leave it out. Caller values are checked against it: a string is always accepted, a number or boolean is written as text for `string`, and any other mismatch (for example an object for `string`) fails the call. **Experimental:** `file` declares a file input of an exposed MCP tool or an aggregate flow, with `accept` and `maxSize`. Over MCP, the tool takes the file object of the draft MCP files extension (`id`, `name`, `mimeType`, `size`, optional `digest` and inline base64 `data`), marked `x-mcp-file`; it needs `files` on the MCP exposes block, and only clients that declare the extension see the tool in `tools/list`. Over REST, an operation that inherits it through `ref` takes a `multipart/form-data` body, with the file as a part of the input's name. Either way, steps and consumed templates see the file as an object with `id`, `name`, `mimeType`, `size` and `data` (the bytes in base64), which a `multipartForm` part with `encoding: base64` or a `binary` body sends as bytes.",
           "enum": [
             "string",
             "number",
             "integer",
             "boolean",
             "array",
-            "object"
+            "object",
+            "file"
           ],
           "default": "string"
         },
+        "accept": {
+          "type": "array",
+          "description": "**Experimental.** For `type: file`: the media types (`application/pdf`, or a range such as `image/*`) or dot-prefixed file extensions (`.csv`) the input accepts. A file whose `mimeType`, or whose `name` for an extension, matches none of them is refused before the tool or flow runs. Advertised over MCP as `x-mcp-file.accept`.",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "maxSize": {
+          "$ref": "#/$defs/BinarySize",
+          "description": "**Experimental.** For `type: file`: the largest file the input accepts, such as `50MiB`. A larger file is refused before the tool or flow runs. Advertised over MCP as `x-mcp-file.maxSize`, in bytes. Inline MCP uploads are also bounded by the adapter's `files.uploads.maxInlineBytes`, and REST uploads by the adapter's `maxBinarySize`."
+        },
         "description": {
           "type": "string",
-          "description": "A meaningful description of the parameter. Used for agent discovery and tool documentation."
+          "description": "A meaningful description of the parameter. Used for agent discovery and tool documentation. Required on an exposed input (an MCP tool, an aggregate flow, an input parameter set), whose description MCP clients see; optional on a consumed input: no client sees it, since what a client sees is the description of the exposed input."
         },
         "schema": {
           "$ref": "#/$defs/DefinitionName",
@@ -2058,9 +2497,6 @@
           "description": "Value used when a call leaves this optional input out or passes null, written with the input's JSON type (a string, number, boolean, array or object). Advertised to MCP clients in the tool's inputSchema, and applied before `call`, `steps` or `ref` run, so templates, `with` mappings and JSON bodies see it. On a consumed MCP tool, it is the argument sent upstream when the calling step's `with` leaves it out. `ikanos validate` and the engine reject a default that does not match `type` or `enum`. A default on a required input never applies and is reported as a warning. Only allowed on the parameter itself, not inside `items` or `properties`. Beside `schema`, it is checked against the type and enum of the expanded schema."
         }
       },
-      "required": [
-        "description"
-      ],
       "dependentSchemas": {
         "schema": {
           "propertyNames": {
@@ -2072,8 +2508,15 @@
             ]
           }
         }
-      },
-      "additionalProperties": false
+      }
+    },
+    "McpToolInputParameter": {
+      "description": "Declares an input parameter for an MCP tool. These become properties in the tool's JSON Schema input definition. Either declared inline (`type`, `description`, ...) or shaped by a schema of the adapter's or aggregate's `definitions` (`schema`, `description`, and optionally `required` and `default`).",
+      "$ref": "#/$defs/McpToolInputParameterBase",
+      "required": [
+        "description"
+      ],
+      "unevaluatedProperties": false
     },
     "McpToolInputSchema": {
       "type": "object",
@@ -2150,8 +2593,8 @@
       "additionalProperties": false
     },
     "ConsumedMcpToolInputParameter": {
-      "description": "Argument of a consumed MCP tool, declared inline at every level: `schema: name` is not allowed, as a consumed adapter has no `definitions`.",
-      "$ref": "#/$defs/McpToolInputParameter",
+      "description": "Argument of a consumed MCP tool, declared inline at every level: `schema: name` is not allowed, as a consumed adapter has no `definitions`. Its `description` is optional, as on every consumed input.",
+      "$ref": "#/$defs/McpToolInputParameterBase",
       "not": {
         "required": [
           "schema"
@@ -2166,7 +2609,8 @@
             "$ref": "#/$defs/McpToolInputSchemaInline"
           }
         }
-      }
+      },
+      "unevaluatedProperties": false
     },
     "McpToolInputSchemaInline": {
       "description": "Nested MCP tool input schema declared inline at every level: `schema: name` is not allowed.",
@@ -2230,7 +2674,7 @@
     },
     "Definitions": {
       "type": "object",
-      "description": "Shared definitions of an MCP adapter or an aggregate, visible to its own tools or flows only.\n\n**When to use** \u2014 Several tools (or flows) repeat the same inputs, or the same input or output shape. Declare them once here and reuse them by name: `inputParameterSets: [name]` on a tool or flow, `schema: name` on an input (and in its `items` and `properties`), inside another schema, or in an orchestrated (steps-mode) output.\n**Expansion** \u2014 Definitions are expanded at load time, after imports and before `ref` resolution. `tools/list` advertises the same `inputSchema` and `outputSchema` as the inline equivalent: no reference is ever sent to MCP clients. An imported adapter or aggregate carries its definitions.\n**Reuse across adapters** \u2014 A tool cannot use an aggregate's definitions: reuse across MCP and REST goes through an aggregate flow and `ref`.\n\n**Example**:\n```yaml\ndefinitions:\n  inputParameterSets:\n    odata-list:\n      filter: { type: string, required: false, description: \"OData V2 $filter expression.\" }\n      top:    { type: integer, required: false, description: \"Maximum rows to return.\" }\n  schemas:\n    date-range:\n      type: object\n      properties:\n        from: { type: string, format: date }\n        to:   { type: string, format: date }\n      required: [from]\n```",
+      "description": "Shared definitions of an MCP adapter or an aggregate, visible to its own tools or flows only.\n\n**When to use** \u2014 Several tools (or flows) repeat the same inputs, or the same input or output shape. Declare them once here and reuse them by name: `inputParameterSets: [name]` on a tool or flow, `schema: name` on an input (and in its `items` and `properties`), inside another schema, in an orchestrated (steps-mode) output, or with `mappings` in a mapped (call-mode) output.\n**Expansion** \u2014 Definitions are expanded at load time, after imports and before `ref` resolution. `tools/list` advertises the same `inputSchema` and `outputSchema` as the inline equivalent: no reference is ever sent to MCP clients. An imported adapter or aggregate carries its definitions.\n**Reuse across adapters** \u2014 A tool cannot use an aggregate's definitions: reuse across MCP and REST goes through an aggregate flow and `ref`.\n\n**Example**:\n```yaml\ndefinitions:\n  inputParameterSets:\n    odata-list:\n      filter: { type: string, required: false, description: \"OData V2 $filter expression.\" }\n      top:    { type: integer, required: false, description: \"Maximum rows to return.\" }\n  schemas:\n    date-range:\n      type: object\n      properties:\n        from: { type: string, format: date }\n        to:   { type: string, format: date }\n      required: [from]\n```",
       "properties": {
         "inputParameterSets": {
           "type": "object",
@@ -2259,7 +2703,7 @@
             "$ref": "#/$defs/McpToolInputSchema"
           },
           "minProperties": 1,
-          "description": "Named schemas, keyed by schema name, each declared like a nested tool input schema (`required` is the list of required properties). Used with `schema: name`; a schema may use another, but schemas must not reference each other in a cycle. Composition (`allOf`) is not supported: a reference stands for the whole schema.\n\n**In an orchestrated output** \u2014 A schema gives only what an orchestrated output declares: its `type` (`integer` becomes `number`), its `properties`, and its `items` when they are objects with properties. The same holds for `items: { schema: name }`: a schema that is not an object with properties gives no `items`. Input-only keywords (`description`, `enum`, `format`, `minimum`, `maximum`, `required`, `additionalProperties`) do not apply there."
+          "description": "Named schemas, keyed by schema name, each declared like a nested tool input schema (`required` is the list of required properties). Used with `schema: name`; a schema may use another, but schemas must not reference each other in a cycle. Composition (`allOf`) is not supported: a reference stands for the whole schema.\n\n**In an orchestrated output** \u2014 A schema gives only what an orchestrated output declares: its `type` (`integer` becomes `number`), its `properties`, and its `items` when they are objects with properties. The same holds for `items: { schema: name }`: a schema that is not an object with properties gives no `items`. Input-only keywords (`description`, `enum`, `format`, `minimum`, `maximum`, `required`, `additionalProperties`) do not apply there.\n\n**In a mapped output** \u2014 `schema: name` with `mappings` gives a mapped (call-mode) output the schema's `type` (`integer` becomes `number`), `properties` and `items` of any type, each node with the `mapping` its path is bound to. Input-only keywords do not apply there either."
         }
       },
       "minProperties": 1,
@@ -2267,7 +2711,7 @@
     },
     "RestDefinitions": {
       "type": "object",
-      "description": "Shared definitions of a REST adapter, visible to its own resources and operations only.\n\n**When to use** \u2014 Several resources or operations repeat the same inputs (a path key, paging or filter query parameters), or several orchestrated outputs repeat the same shape. Declare them once here and reuse them by name: `inputParameterSets: [name]` on a resource (its operations inherit the inputs) or an operation, and `schema: name` in an orchestrated (steps-mode) output, its `items` or `properties`, or inside another schema. REST inputs are flat, so `schema:` is not allowed on them.\n**Expansion** \u2014 Definitions are expanded at load time, after imports and before `ref` resolution. The served contract and `ikanos export openapi` are the inline equivalent: no reference is ever sent to clients. An imported adapter carries its definitions.\n**Reuse across adapters** \u2014 Definitions are local: an MCP adapter, a REST adapter and an aggregate never share one. Reuse across MCP and REST goes through an aggregate flow and `ref`.\n\n**Example**:\n```yaml\ndefinitions:\n  inputParameterSets:\n    ship-key:\n      imo: { in: path, type: string, description: \"IMO number of the ship.\" }\n    paging:\n      limit:  { in: query, type: integer, description: \"Maximum items to return.\" }\n      offset: { in: query, type: integer, description: \"Items to skip.\" }\n  schemas:\n    crew-member:\n      type: object\n      properties:\n        fullName: { type: string }\n        role: { type: string }\n```",
+      "description": "Shared definitions of a REST adapter, visible to its own resources and operations only.\n\n**When to use** \u2014 Several resources or operations repeat the same inputs (a path key, paging or filter query parameters), or several outputs repeat the same shape. Declare them once here and reuse them by name: `inputParameterSets: [name]` on a resource (its operations inherit the inputs) or an operation, and `schema: name` in an orchestrated (steps-mode) output or, with `mappings`, a mapped (call-mode) output, in their `items` or `properties`, or inside another schema. REST inputs are flat, so `schema:` is not allowed on them.\n**Expansion** \u2014 Definitions are expanded at load time, after imports and before `ref` resolution. The served contract and `ikanos export openapi` are the inline equivalent: no reference is ever sent to clients. An imported adapter carries its definitions.\n**Reuse across adapters** \u2014 Definitions are local: an MCP adapter, a REST adapter and an aggregate never share one. Reuse across MCP and REST goes through an aggregate flow and `ref`.\n\n**Example**:\n```yaml\ndefinitions:\n  inputParameterSets:\n    ship-key:\n      imo: { in: path, type: string, description: \"IMO number of the ship.\" }\n    paging:\n      limit:  { in: query, type: integer, description: \"Maximum items to return.\" }\n      offset: { in: query, type: integer, description: \"Items to skip.\" }\n  schemas:\n    crew-member:\n      type: object\n      properties:\n        fullName: { type: string }\n        role: { type: string }\n```",
       "properties": {
         "inputParameterSets": {
           "type": "object",
@@ -2296,7 +2740,7 @@
             "$ref": "#/$defs/McpToolInputSchema"
           },
           "minProperties": 1,
-          "description": "Named schemas, keyed by schema name, each declared like a nested MCP tool input schema. Used with `schema: name` in an orchestrated (steps-mode) output of an operation, in its `items` or `properties`, or inside another schema; schemas must not reference each other in a cycle. A schema gives only what an orchestrated output declares: its `type` (`integer` becomes `number`), its `properties`, and its `items` when they are objects with properties."
+          "description": "Named schemas, keyed by schema name, each declared like a nested MCP tool input schema. Used with `schema: name` in an orchestrated (steps-mode) output of an operation, or with `mappings` in a mapped (call-mode) one, in their `items` or `properties`, or inside another schema; schemas must not reference each other in a cycle. A schema gives only what an orchestrated output declares: its `type` (`integer` becomes `number`), its `properties`, and its `items` when they are objects with properties.\n\n**In a mapped output** \u2014 `schema: name` with `mappings` gives a mapped (call-mode) output the schema's `type` (`integer` becomes `number`), `properties` and `items` of any type, each node with the `mapping` its path is bound to. Input-only keywords do not apply there either."
         }
       },
       "minProperties": 1,
@@ -2315,9 +2759,9 @@
       "type": "object",
       "description": "An MCP resource definition. Exposes data that agents can read. Either dynamic (backed by consumed HTTP operations via call/steps) or static (served from local files via location).",
       "properties": {
-        "display": {
+        "title": {
           "type": "string",
-          "description": "Human-readable display name of the resource. Mapped to MCP 'title' in protocol responses."
+          "description": "Human-readable title of the resource. Mapped to MCP 'title' in protocol responses."
         },
         "uri": {
           "type": "string",
@@ -2373,7 +2817,7 @@
           "type": "string",
           "format": "uri",
           "pattern": "^file:///",
-          "description": "For static resources: file:/// URI pointing to a directory whose files are served as MCP resources."
+          "description": "For static resources: file:/// URI pointing to a directory whose files are served as MCP resources. An absolute URI (file:///opt/views/manifest) names the directory directly. A relative URI (file:///./views/manifest) is resolved against the working directory of the Ikanos process, as for 'binds' and skills, so it depends on where 'ikanos serve' is launched."
         },
         "ui": {
           "$ref": "#/$defs/McpResourceUi"
@@ -2395,7 +2839,7 @@
         }
       },
       "required": [
-        "display",
+        "title",
         "uri",
         "description"
       ],
@@ -2409,7 +2853,14 @@
             "outputParameters": {
               "type": "array",
               "items": {
-                "$ref": "#/$defs/MappedOutputParameter"
+                "$ref": "#/$defs/MappedOutputParameter",
+                "description": "Definitions do not reach MCP resources: an output here takes no `schema:` and no `mappings`. This schema rejects them at the top level; the engine and the Polychro rules reject them at any depth.",
+                "not": {
+                  "anyOf": [
+                    { "required": ["schema"] },
+                    { "required": ["mappings"] }
+                  ]
+                }
               }
             }
           },
@@ -2534,9 +2985,9 @@
       "type": "object",
       "description": "An MCP prompt template definition. Prompts are reusable templates with typed arguments that agents can discover and render.",
       "properties": {
-        "display": {
+        "title": {
           "type": "string",
-          "description": "Human-readable display name of the prompt. Mapped to MCP 'title' in protocol responses."
+          "description": "Human-readable title of the prompt. Mapped to MCP 'title' in protocol responses."
         },
         "description": {
           "type": "string",
@@ -2564,11 +3015,11 @@
           "type": "string",
           "format": "uri",
           "pattern": "^file:///",
-          "description": "File-based prompt: file:/// URI pointing to a file containing the prompt template with {{arg}} placeholders. Content becomes a single 'user' message."
+          "description": "File-based prompt: file:/// URI pointing to a file containing the prompt template with {{arg}} placeholders. Content becomes a single 'user' message. A relative URI (file:///./prompts/summary.md) is resolved against the working directory of the Ikanos process, as for 'binds', skills and static resources."
         }
       },
       "required": [
-        "display",
+        "title",
         "description"
       ],
       "oneOf": [
@@ -2599,9 +3050,9 @@
       "type": "object",
       "description": "An argument for an MCP prompt template. Arguments are always strings per MCP spec.",
       "properties": {
-        "display": {
+        "title": {
           "type": "string",
-          "description": "The display name of the argument. Used for agent discovery."
+          "description": "The human-readable title of the argument. Used for agent discovery."
         },
         "description": {
           "type": "string",
@@ -2722,9 +3173,9 @@
       "type": "object",
       "description": "An exposed resource",
       "properties": {
-        "display": {
+        "title": {
           "type": "string",
-          "description": "Display name for the resource. It will likely be used in UIs."
+          "description": "Human-readable title for the resource. It will likely be used in UIs."
         },
         "tags": {
           "type": "array",
@@ -2795,9 +3246,9 @@
       "type": "object",
       "description": "An operation exposed on a resource.",
       "properties": {
-        "display": {
+        "title": {
           "type": "string",
-          "description": "Display name for the operation. Used in UIs."
+          "description": "Human-readable title for the operation. Used in UIs."
         },
         "tags": {
           "type": "array",
@@ -2948,6 +3399,9 @@
         "authorization": {
           "$ref": "#/$defs/Authorization",
           "description": "What the caller's validated token must carry to call this operation: scopes, or claims such as roles and groups. Replaces the `authorization` of its resource and adapter. Its scopes are exported to OpenAPI as the operation's `security` requirement. Needs `authentication: oauth2` on the adapter."
+        },
+        "download": {
+          "$ref": "#/$defs/RestOperationDownload"
         }
       },
       "required": [
@@ -3100,8 +3554,8 @@
           "description": "Adapter-level parameters injected into every request, keyed by parameter name."
         },
         "authentication": {
-          "$ref": "#/$defs/ConsumedAuthentication",
-          "description": "Authentication applied to every request of this adapter. Can be overridden at operation level. Supports `basic`, `apikey`, `bearer`, `digest` and `awsSigV4`."
+          "$ref": "#/$defs/ConsumedHttpAuthentication",
+          "description": "Authentication applied to every request of this adapter. Can be overridden at operation level. Supports `basic`, `apikey`, `bearer`, `digest`, `awsSigV4` and `oauth2` (which needs a `tokenEndpoint` here, and takes no `resource`)."
         },
         "tunnel": {
           "$ref": "#/$defs/TunnelConfig",
@@ -3127,7 +3581,7 @@
       "additionalProperties": false
     },
     "TunnelConfig": {
-      "description": "Tunnel transport configuration for a `ConsumesHttp`. Use `type: ziti` to dial through an OpenZiti overlay. Additional types (e.g. `frp`, `cloudflared`) may be added in future versions; the `type` discriminator keeps existing capabilities forward-compatible.\n\n**See also** \u2014 `TunnelZiti` for the OpenZiti shape. The capability `binds` block is the recommended source for tunnel identities \u2014 never inline the identity JSON directly.",
+      "description": "Tunnel transport configuration for a `ConsumesHttp`, `ConsumesGrpc`, `ConsumesGraphql` or `ConsumesSmithy`. Use `type: ziti` to dial through an OpenZiti overlay. Additional types (e.g. `frp`, `cloudflared`) may be added in future versions; the `type` discriminator keeps existing capabilities forward-compatible.\n\n**See also** \u2014 `TunnelZiti` for the OpenZiti shape. The capability `binds` block is the recommended source for tunnel identities \u2014 never inline the identity JSON directly.",
       "oneOf": [
         {
           "$ref": "#/$defs/TunnelZiti"
@@ -3172,9 +3626,9 @@
       "type": "object",
       "description": "A logical resource group on the upstream API. Combines a path segment with a set of HTTP operations and optional shared parameters.\n\n**When to use** \u2014 Each distinct REST resource (e.g. `/databases`, `/pages/{id}`) maps to one `ConsumedHttpResource`. Group operations that share the same base path and lifecycle.\n**Naming** \u2014 `name` is used as part of the call reference: `call: namespace.resource-name.operation-name`.\n**See also** \u2014 `ConsumedHttpOperation` (individual method + body), `ConsumedInputParameter` (path/query/header params).",
       "properties": {
-        "display": {
+        "title": {
           "type": "string",
-          "description": "Human-readable label for editors and documentation. Does not affect runtime behavior."
+          "description": "Human-readable title for editors and documentation. Does not affect runtime behavior."
         },
         "tags": {
           "type": "array",
@@ -3227,8 +3681,9 @@
       "type": "object",
       "description": "An operation on a consumed HTTP resource",
       "properties": {
-        "display": {
-          "type": "string"
+        "title": {
+          "type": "string",
+          "description": "Human-readable title for editors and documentation. Does not affect runtime behavior."
         },
         "tags": {
           "type": "array",
@@ -3245,13 +3700,14 @@
           "type": "string",
           "enum": [
             "GET",
+            "HEAD",
             "POST",
             "PUT",
             "PATCH",
             "DELETE"
           ],
           "default": "GET",
-          "description": "HTTP method for this operation. Defaults to `GET`."
+          "description": "HTTP method for this operation. Defaults to `GET`. `HEAD` reads only the answer's status and headers, such as the size and type of a stored object (see `FlowUploadVerify`)."
         },
         "inputParameters": {
           "type": "object",
@@ -3283,7 +3739,7 @@
             "binary"
           ],
           "default": "json",
-          "description": "The raw format of the response from the consumed API. It is used to determine how to parse the response and extract the output parameters. Delimited formats: csv (comma), tsv (tab), psv (pipe). Use `binary` to buffer the raw bytes without UTF-8 decoding (images, audio, PDFs, archives) and propagate the upstream Content-Type. Default value is json."
+          "description": "The raw format of the response from the consumed API. It is used to determine how to parse the response and extract the output parameters. Delimited formats: csv (comma), tsv (tab), psv (pipe). Use `binary` to pass the raw bytes through without UTF-8 decoding (images, audio, PDFs, archives) and propagate the upstream Content-Type: a REST operation streams them on, and MCP returns them inline or as a download link. Default value is json."
         },
         "outputMediaType": {
           "type": "string",
@@ -3305,7 +3761,7 @@
         },
         "body": {
           "$ref": "#/$defs/RequestBody",
-          "description": "Optional request body (POST/PUT/PATCH). Choose the variant matching the upstream API content-type: `json`, `text`/`xml`/`sparql`, `formUrlEncoded`, `multipartForm`, or a raw string."
+          "description": "Optional request body (POST/PUT/PATCH). Choose the variant matching the upstream API content-type: `json`, `text`/`xml`/`sparql`, `formUrlEncoded`, `multipartForm`, `binary`, or a raw string."
         }
       },
       "required": [
@@ -3341,8 +3797,8 @@
           "pattern": "^(https?://[^/]+(/.*)?|\\{\\{[A-Za-z0-9_.-]+\\}\\})$"
         },
         "authentication": {
-          "$ref": "#/$defs/ConsumedAuthentication",
-          "description": "Credential sent to the upstream MCP server on every request. The exposed-side caller token is never forwarded."
+          "$ref": "#/$defs/ConsumedHttpAuthentication",
+          "description": "Credential sent to the upstream MCP server on every request. The exposed-side caller token is never forwarded. With `oauth2`, `tokenEndpoint` may be left out (it is then found through the server's Protected Resource Metadata), and `resource` is sent in every token request."
         },
         "discovery": {
           "type": [
@@ -3379,11 +3835,11 @@
     },
     "ConsumedMcpTool": {
       "type": "object",
-      "description": "One consumed MCP tool. Fields mirror `McpTool` on the exposing side (`description`, `display`, `tags`, `inputParameters`, `hints`) plus consumed `outputParameters` evaluated against the selected response document.",
+      "description": "One consumed MCP tool. Fields mirror `McpTool` on the exposing side (`description`, `title`, `tags`, `inputParameters`, `hints`) plus consumed `outputParameters` evaluated against the selected response document.",
       "properties": {
-        "display": {
+        "title": {
           "type": "string",
-          "description": "Human-readable display name."
+          "description": "Human-readable title."
         },
         "tags": {
           "type": "array",
@@ -3561,9 +4017,9 @@
       "type": "object",
       "description": "One SQL procedure: either a `statement` or a `storedProcedure`. A `statement` is SQL written in the database's own dialect, sent to the driver verbatim; `{{name}}` placeholders become JDBC bind variables, never text, and it holds one statement only. It reads (`SELECT`, `WITH` or `VALUES`) unless it declares `readOnly: false`, which lets it write in one transaction per call: exactly one `INSERT`, `UPDATE`, `DELETE` or `MERGE`, as its main statement, optionally after a `WITH` whose parts only read. DDL, `TRUNCATE`, grants and maintenance are never accepted, nor a write inside a `WITH` or a subquery, nor an `UPDATE` or `DELETE` without a `WHERE` of its own. A `storedProcedure` is called by name, with inputs bound by `position` and `outParameters` registered as `OUT`; it must declare `readOnly`.",
       "properties": {
-        "display": {
+        "title": {
           "type": "string",
-          "description": "Human-readable display name."
+          "description": "Human-readable title."
         },
         "tags": {
           "type": "array",
@@ -4022,7 +4478,7 @@
       ]
     },
     "OperationStepElicit": {
-      "description": "Asks the caller of the current invocation for input and continues with the answer as the step's output. Over MCP it becomes an `elicitation/create` input request. Under the `none` durability mode the flow is replayed from the start with the answers, so every step before it must be read-only.",
+      "description": "Asks the caller of the current invocation for input and continues with the answer as the step's output. Over MCP it becomes an `elicitation/create` input request. Under the `none` durability mode the flow is replayed from the start with the answers, so every step before it must be read-only. In `form` mode (the default) the caller answers `fields`; in `url` mode the caller is sent to a page to complete a step out of band, such as connecting an account or entering a payment method or an API key, which form mode must never ask for.",
       "allOf": [
         {
           "$ref": "#/$defs/OperationStepBase"
@@ -4032,13 +4488,46 @@
             "type": {
               "const": "elicit"
             },
+            "mode": {
+              "type": "string",
+              "enum": ["form", "url"],
+              "default": "form",
+              "description": "How the caller is asked. `form` asks for `fields` inside the client. `url` sends the caller to `url` to complete a step out of band; the client's `accept` only means the user consented, so `check` decides on each retry whether the step is done. `url` mode requires `url`, `check` and `outputParameters` and takes no `fields`; `form` mode (the default) requires `fields` and takes none of the three. The engine refuses a step that does not have the shape of its mode when the capability loads, and the `ikanos-elicit-mode-shape` rule reports it. A request only gets a mode its client declares in its `elicitation` capability (an empty `elicitation: {}` means form only); otherwise it is answered with `-32021`."
+            },
+            "url": {
+              "type": "string",
+              "description": "Required in `url` mode, refused in `form` mode. The page the caller opens: a Mustache template, rendered like `message`, that may also read `{{elicitation.id}}`, an opaque id of this question that stays the same on every retry, so the page and `check` can correlate the interaction. The id says nothing about who opens the page: anyone who has the URL can complete the interaction under it, so the binding to the caller belongs in `check` (see there). The scheme and the host, with any port, must be written in the template: a value substituted there is refused when the capability loads, since it could send the user to another site; a value after them is percent-encoded, so it stays one path segment or one query value. It must use `https://`; plain `http://` is accepted for a local host (`localhost`, `127.0.0.1`, `[::1]`), which is meant for development. Never put credentials, personal data or a pre-authenticated token in it; the page signs the user in itself."
+            },
+            "check": {
+              "$ref": "#/$defs/OperationStepCall",
+              "description": "Required in `url` mode, refused in `form` mode. The call that decides, on each retry after the caller accepted, whether the out-of-band step is done. Its `with` may read `{{elicitation.id}}`, and should also carry the caller's subject, such as `user: \"{{auth.claims.sub}}\"`: the upstream must return nothing when the user who completed the interaction under that id is not that subject, or a caller who forwards the URL would get the result of whoever completed it, such as another user's payment method. `auth.claims` exists only on an adapter declared with `authentication: oauth2`: the binding needs it on every adapter that exposes the flow, and without it the check fails closed, every call failing with a missing claim. On an adapter with another authentication or none, bind the interaction to the user some other way (the page signs the user in, and the upstream returns the result only to the user who completed it), since the id alone does not. It runs again on every retry, so it must be read-only. The step is done when the call's output has a non-null value for every `outputParameters` entry; otherwise the caller is asked again with the same URL."
+            },
+            "outputParameters": {
+              "type": "object",
+              "description": "Required in `url` mode, refused in `form` mode. The values the step outputs, by name, read from the top level of `check`'s output once every one of them has a value.",
+              "minProperties": 1,
+              "additionalProperties": {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "enum": ["string", "number", "integer", "boolean", "object", "array"]
+                  },
+                  "description": {
+                    "type": "string"
+                  }
+                },
+                "required": ["type"],
+                "additionalProperties": false
+              }
+            },
             "message": {
               "type": "string",
-              "description": "The question shown to the caller. Defaults to the step name."
+              "description": "The question shown to the caller. Defaults to the step name. A Mustache template, rendered when the question is asked against the flow's inputs and the outputs of the steps that ran before it, such as `Delete '{{post.title}}' (#{{postId}})?`. A variable that nothing provides fails the step instead of reaching the caller blank: put a part that may be missing in a section, such as `{{#post.title}}'{{post.title}}'{{/post.title}}`."
             },
             "fields": {
               "type": "object",
-              "description": "The fields asked for, by name. Each value is a JSON Schema property with a primitive `type` (string, number, integer, boolean) and optionally a `description`. A string field may also declare an `enum` of strings, or a `format` among those MCP elicitation accepts (email, uri, date, date-time). Every field is required.",
+              "description": "Required in `form` mode (the default), refused in `url` mode. The fields asked for, by name. Each value is a JSON Schema property with a primitive `type` (string, number, integer, boolean) and optionally a `description`. A string field may also declare an `enum` of strings, or a `format` among those MCP elicitation accepts (email, uri, date, date-time). Every field is required.",
               "minProperties": 1,
               "additionalProperties": {
                 "type": "object",
@@ -4092,10 +4581,7 @@
                 ]
               }
             }
-          },
-          "required": [
-            "fields"
-          ]
+          }
         }
       ],
       "unevaluatedProperties": false
@@ -4129,7 +4615,7 @@
           "const": "json"
         },
         "data": {
-          "description": "Payload serialized as JSON. Accepts a Mustache template string (substituted values are JSON-encoded), or an inline object or array. In an inline object or array, a string value that is exactly one placeholder (e.g. `\"{{name}}\"`) takes the parameter value with its JSON type (string, number, boolean, object, array) and is left out when the parameter is absent; other strings are rendered and stay JSON strings. An object or array emptied because all its members were left out is left out too, recursively; one written empty (`{}`, `[]`) is kept, and the body itself is always sent, as `{}` or `[]` if need be.",
+          "description": "Payload serialized as JSON. Accepts a Mustache template string (substituted values are JSON-encoded), or an inline object or array. In an inline object or array, a string value that is exactly one placeholder (e.g. `\"{{name}}\"`) takes the parameter value with its JSON type (string, number, boolean, object, array) and is left out when the parameter is absent; other strings are rendered and stay JSON strings. An object or array emptied because all its members were left out is left out too, recursively; one written empty (`{}`, `[]`) is kept, and the body itself is always sent, as `{}` or `[]` if need be. Three markers shape an inline object or array and are never sent: `$onlyIf: <input>` on an object other than the root sends it only when the input is present, not null and not `false` (`\"\"`, `0` and the string `\"false\"` hold); defaults are applied first, so an input with a `default` holds unless its default is `false`. A dashed input is named in snake_case, as in a step guard (`$onlyIf: is_admin` for an input `is-admin`): the kebab form fails when the capability loads, and so does a name that matches more than one input of a caller, such as `is_admin` when both `is_admin` and `is-admin` are declared. For a caller whose inputs are only known at run time (one with `steps` or `ref`), an ambiguous name fails the call instead. `$onlyIf` can also name a caller claim, `auth.claims.<name>`, namespaced claims included (`auth.claims.https://example.com/role`); a claim the validated token does not carry leaves the object out, as an absent value skips a step guard, while a request with no validated token fails the call, wherever the `$onlyIf` is, in data that is sent or left out; inside an object guarded by such an `$onlyIf`, nested objects included, a placeholder or a key may read the claim it names, which is then left out with it; any other claim that a placeholder or a key reads inside an object or a `$first` variant that is left out fails the call when it is missing, and an MCP resource whose body has such an `$onlyIf` cannot be `cacheScope: public`. An `$onlyIf` on an input shapes the body but is no access control, since the caller decides whether the input is present: gate a part of the body on identity with a claim. `{$first: [variants]}` as a value takes the first variant object whose `$onlyIf` holds, or that has none, and is left out when no variant applies, or when the chosen variant resolves to nothing (later variants are not tried); `$keep: true` on an object sends it as `{}` when all its members are left out. `$first` is a marker only when its value is a list: with any other value, such as the MongoDB accumulator `{$first: \"$items\"}`, it is sent as written. Write `$$onlyIf`, `$$first` or `$$keep` to send a member of that name; other `$` keys, such as `$ref`, are sent as written. The markers apply to inline data only, not to a template string or to form fields.",
           "oneOf": [
             {
               "type": "string"
@@ -4182,7 +4668,7 @@
           "const": "formUrlEncoded"
         },
         "data": {
-          "description": "Form fields. Provide either a pre-encoded string or a key\u2192value object whose values are URL-encoded by the framework.",
+          "description": "Form fields. Provide either a pre-encoded string or a key\u2192value object whose values are URL-encoded by the framework. A field cannot be named `$onlyIf`, `$first` or `$keep`, the markers of structured json data.",
           "oneOf": [
             {
               "type": "string",
@@ -4260,12 +4746,35 @@
       ],
       "additionalProperties": false
     },
+    "RequestBodyBinary": {
+      "type": "object",
+      "description": "Binary request body: the decoded bytes of a base64 value, such as a file input's `data` (`{{report.data}}`), sent as is.",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "binary"
+        },
+        "data": {
+          "type": "string",
+          "description": "The bytes to send, base64-encoded, Mustache-rendered (for a file input, `{{name.data}}`). A value that is not base64 fails the call."
+        },
+        "contentType": {
+          "type": "string",
+          "description": "Media type of the body, Mustache-rendered (for a file input, `{{name.mimeType}}`). Default: `application/octet-stream`. A `Content-Type` header input replaces it."
+        }
+      },
+      "required": [
+        "type",
+        "data"
+      ],
+      "additionalProperties": false
+    },
     "RequestBodyRaw": {
       "type": "string",
       "description": "Raw body string sent as-is. Use a YAML block scalar (`|`) for multi-line payloads. The framework treats the string as JSON by default; pair with a `Content-Type` input parameter to override."
     },
     "RequestBody": {
-      "description": "Request body attached to a `ConsumedHttpOperation`. Choose the variant that matches the upstream API's expected content-type:\n- `json` \u2192 `application/json` (object, array, or template string)\n- `text` / `xml` / `sparql` \u2192 plain text / XML / SPARQL query\n- `formUrlEncoded` \u2192 `application/x-www-form-urlencoded`\n- `multipartForm` \u2192 `multipart/form-data` (file uploads)\n- raw string \u2192 sent as-is (override content-type via an `inputParameter` with `in: header`)",
+      "description": "Request body attached to a `ConsumedHttpOperation`. Choose the variant that matches the upstream API's expected content-type:\n- `json` \u2192 `application/json` (object, array, or template string)\n- `text` / `xml` / `sparql` \u2192 plain text / XML / SPARQL query\n- `formUrlEncoded` \u2192 `application/x-www-form-urlencoded`\n- `multipartForm` \u2192 `multipart/form-data` (file uploads)\n- `binary` \u2192 the decoded bytes of a base64 value (a file input's `data`)\n- raw string \u2192 sent as-is (override content-type via an `inputParameter` with `in: header`)",
       "oneOf": [
         {
           "$ref": "#/$defs/RequestBodyJson"
@@ -4278,6 +4787,9 @@
         },
         {
           "$ref": "#/$defs/RequestBodyMultipartForm"
+        },
+        {
+          "$ref": "#/$defs/RequestBodyBinary"
         },
         {
           "$ref": "#/$defs/RequestBodyRaw"
@@ -4379,7 +4891,7 @@
       ]
     },
     "ConsumedAuthentication": {
-      "description": "Credential sent on every request to a consumed API (on `ConsumesHttp` and `ConsumesMcp`): `basic`, `apikey`, `bearer`, `digest` or `awsSigV4` (AWS Signature Version 4, which only applies to outgoing requests), the types the engine can send. `oauth2` is for exposed adapters only.",
+      "description": "Credential sent on every request to a consumed API (on `ConsumesHttp`, `ConsumesMcp`, `ConsumesGrpc`, `ConsumesGraphql` and `ConsumesSmithy`): `basic`, `apikey`, `bearer`, `digest` or `awsSigV4` (AWS Signature Version 4, which only applies to outgoing requests), the types the engine can send. `ConsumesHttp` and `ConsumesMcp` also accept `oauth2` (see `ConsumedHttpAuthentication`).",
       "oneOf": [
         {
           "$ref": "#/$defs/AuthBasic"
@@ -4397,6 +4909,156 @@
           "$ref": "#/$defs/AuthAwsSigV4"
         }
       ]
+    },
+    "ConsumedHttpAuthentication": {
+      "description": "Credential sent on every request of a consumed HTTP or MCP adapter (`ConsumesHttp`, `ConsumesMcp`): any `ConsumedAuthentication` type, plus `oauth2`, an access token the engine fetches from an authorization server and renews on its own.",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/ConsumedAuthentication"
+        },
+        {
+          "$ref": "#/$defs/ConsumedOAuth2"
+        }
+      ]
+    },
+    "SecretString": {
+      "type": "string",
+      "pattern": "^\\{\\{[A-Za-z0-9_.-]+\\}\\}$",
+      "description": "A secret given as exactly one `binds` reference, such as `{{secrets.CLIENT_SECRET}}`. A literal value, or text around the reference, is refused, so the secret never sits in the capability file."
+    },
+    "ConsumedOAuth2": {
+      "type": "object",
+      "description": "OAuth 2.0 client authentication for a consumed HTTP or MCP adapter. The engine requests an access token from the authorization server's token endpoint, sends it as `Authorization: Bearer` on every request, shares it between concurrent calls, and renews it before it expires. One token per adapter: it never depends on who is calling. Not the exposed `oauth2`, which validates the tokens callers send. Secrets come from `binds` only, and tokens are kept in memory only. The rules that tie fields together (what each `clientAuthentication` method needs, the `refreshToken` grant, the reserved `tokenRequestParameters`, `tokenEndpoint` on `ConsumesHttp`) are Polychro rules, checked by `ikanos validate`.",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "oauth2"
+        },
+        "grant": {
+          "type": "string",
+          "enum": [
+            "clientCredentials",
+            "refreshToken"
+          ],
+          "description": "How the token is obtained: `clientCredentials` (OAuth 2.0 client credentials grant, the adapter's own identity) or `refreshToken` (refresh token grant, starting from a refresh token obtained beforehand through a user's consent). `refreshToken` needs the `refreshToken` field, which goes with this grant only."
+        },
+        "tokenEndpoint": {
+          "type": "string",
+          "pattern": "^(https?://.+|\\{\\{[A-Za-z0-9_.-]+\\}\\})$",
+          "description": "Token endpoint of the authorization server. HTTPS, or HTTP on a loopback address for tests. Placeholders are resolved from `binds`, never from call parameters. Required on `ConsumesHttp`. Optional on `ConsumesMcp`: when left out, the token endpoint is found through the MCP server's Protected Resource Metadata (RFC 9728) and the authorization server's metadata, which must be served over HTTPS, and `issuer` is required. Declare `tokenEndpoint` for an authorization server on a loopback address (a gateway or a sidecar): it is not discovered."
+        },
+        "issuer": {
+          "type": "string",
+          "pattern": "^(https://.+|\\{\\{[A-Za-z0-9_.-]+\\}\\})$",
+          "description": "`ConsumesMcp` only: issuer of the authorization server the credentials of this adapter were issued by (RFC 8414). Required when `tokenEndpoint` is left out. Discovery takes this entry of the MCP server's `authorization_servers` and fails when the server does not list it or when the authorization server's own metadata names another `issuer`, so a restart, a reload or a changed Protected Resource Metadata never sends the same credentials to another authorization server. May be a `binds` reference."
+        },
+        "clientId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Client identifier registered with the authorization server. May be a `binds` reference."
+        },
+        "clientAuthentication": {
+          "type": "string",
+          "enum": [
+            "clientSecretBasic",
+            "clientSecretPost",
+            "privateKeyJwt",
+            "none"
+          ],
+          "description": "How the client proves its identity at the token endpoint: `clientSecretBasic` (`clientSecret` in an HTTP Basic header), `clientSecretPost` (`clientSecret` in the request body), `privateKeyJwt` (a JWT signed with `privateKey`, RFC 7523) or `none` (only `client_id`, for a public client using the `refreshToken` grant: it takes no `clientSecret` or `privateKey`). `clientSecretBasic` and `clientSecretPost` need `clientSecret` and take no `privateKey`; `privateKeyJwt` needs `privateKey` and `signingAlgorithm` and takes no `clientSecret`. When left out: `clientSecretBasic` with a `clientSecret`, `privateKeyJwt` with a `privateKey`, and exactly one of the two is given. With discovery (`ConsumesMcp` without `tokenEndpoint`), a left-out method is the first of `privateKeyJwt` (with a `privateKey`), `clientSecretBasic` and `clientSecretPost` (with a `clientSecret`) that the authorization server lists, so `clientSecretPost` is possible; a declared method, and for `privateKeyJwt` the `signingAlgorithm`, must be listed by the server, or the token request fails."
+        },
+        "clientSecret": {
+          "$ref": "#/$defs/SecretString",
+          "description": "Client secret, for `clientSecretBasic` and `clientSecretPost`. Exactly one `binds` reference."
+        },
+        "privateKey": {
+          "$ref": "#/$defs/SecretString",
+          "description": "Private key that signs the client assertion, for `privateKeyJwt`: a PKCS#8 PEM (`-----BEGIN PRIVATE KEY-----`). Exactly one `binds` reference."
+        },
+        "signingAlgorithm": {
+          "type": "string",
+          "enum": [
+            "RS256",
+            "RS384",
+            "ES256",
+            "ES384"
+          ],
+          "description": "Algorithm of the client assertion, matching the key: `RS256` or `RS384` for an RSA key of at least 2048 bits, `ES256` for an EC P-256 key, `ES384` for an EC P-384 key. SMART Backend Services uses `RS384` or `ES384`."
+        },
+        "keyId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Key identifier sent as the `kid` header of the client assertion, when the authorization server holds several keys for the client. May be a `binds` reference."
+        },
+        "assertionAudience": {
+          "type": "string",
+          "minLength": 1,
+          "description": "`aud` claim of the client assertion. Defaults to the token endpoint; some authorization servers expect their issuer URL instead. May be a `binds` reference."
+        },
+        "refreshToken": {
+          "$ref": "#/$defs/SecretString",
+          "description": "Refresh token the `refreshToken` grant starts from. Exactly one `binds` reference. When the authorization server rotates it, the new one is kept in memory only, and a warning names the bind to update. A provider that rotates the refresh token on every use allows one engine per refresh token until rotated tokens are persisted: two replicas, or two capabilities binding the same refresh token, lock each other out at the first rotation, since the other keeps sending the spent token and gets `invalid_grant`."
+        },
+        "scopes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1,
+          "uniqueItems": true,
+          "description": "Scopes requested, sent space-separated in `scope`. On `ConsumesMcp`, when left out and `tokenEndpoint` is also left out, the scopes of the MCP server's `Bearer` challenge are used, otherwise its `scopes_supported`. With a declared `tokenEndpoint`, nothing is discovered and no `scope` is sent."
+        },
+        "resource": {
+          "type": "string",
+          "pattern": "^https?://.+",
+          "description": "`ConsumesMcp` only: resource indicator (RFC 8707) sent in every token request. Defaults to the MCP server's canonical URI, taken from `endpoint`. On `ConsumesHttp`, send `resource` or `audience` through `tokenRequestParameters`."
+        },
+        "tokenRequestParameters": {
+          "type": "object",
+          "propertyNames": {
+            "minLength": 1
+          },
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Extra form fields sent in every token request, such as `audience` or a provider-specific `username`. Values may use `binds` placeholders, never call parameters. The fields the grant and the client authentication send themselves are refused, as is `resource` on `ConsumesMcp` (use `resource`)."
+        },
+        "refreshBeforeExpiry": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 60,
+          "description": "Seconds before expiry at which the token is renewed, capped at half the token's lifetime. `0` renews only once the token has expired, or when the API answers `401`."
+        },
+        "propagation": {
+          "type": "string",
+          "enum": [
+            "service"
+          ],
+          "default": "service",
+          "description": "Whose identity the token carries upstream. `service`, the only value for now: the adapter's own, the same for every caller."
+        }
+      },
+      "required": [
+        "type",
+        "grant",
+        "clientId"
+      ],
+      "dependentRequired": {
+        "privateKey": [
+          "signingAlgorithm"
+        ],
+        "signingAlgorithm": [
+          "privateKey"
+        ],
+        "keyId": [
+          "privateKey"
+        ],
+        "assertionAudience": [
+          "privateKey"
+        ]
+      },
+      "additionalProperties": false
     },
     "AuthAwsSigV4": {
       "type": "object",
@@ -4497,7 +5159,7 @@
     },
     "AuthBearer": {
       "type": "object",
-      "description": "Static Bearer token authentication (`Authorization: Bearer <token>`). Use for APIs that issue long-lived tokens (service accounts, PATs). On an exposed adapter, use `oauth2` instead to validate tokens that expire; consumed adapters can't use `oauth2`.",
+      "description": "Static Bearer token authentication (`Authorization: Bearer <token>`). Use for APIs that issue long-lived tokens (service accounts, PATs). For tokens that expire, use `oauth2` instead: on an exposed adapter it validates them, and on a consumed HTTP or MCP adapter it fetches and renews them.",
       "properties": {
         "type": {
           "type": "string",
@@ -4551,7 +5213,7 @@
         "resource": {
           "type": "string",
           "format": "uri",
-          "description": "Canonical URI of this server (RFC 8707). Used for audience validation and Protected Resource Metadata."
+          "description": "Canonical URI of this server (RFC 8707). Used for audience validation and Protected Resource Metadata. For an MCP adapter with a `path`, its path must be the endpoint's `path` or a parent of it (a root URL such as `https://host` is a parent of every path): clients that follow MCP authorization, such as Claude with enterprise-managed authorization, bind their tokens to the endpoint URL otherwise, and the adapter refuses them as `Invalid audience`. The linter warns on a `resource` that does not meet this unless `audience` is set."
         },
         "scopes": {
           "type": "array",
@@ -4661,20 +5323,19 @@
     },
     "Durability": {
       "type": "object",
-      "description": "Where the capability keeps its executions, declared once per capability. `none` (the default) runs everything inline with no journal. `memory` keeps executions in process memory, so MCP tasks work while the process lives, on a single replica.",
+      "description": "Where the capability keeps its executions, declared once per capability. `none` (the default) runs everything inline with no journal. `memory` keeps executions in process memory, so MCP tasks work while the process lives, on a single replica. `local` and `distributed` keep them across restarts, on one replica or on several.",
       "properties": {
         "mode": {
           "type": "string",
-          "enum": ["none", "memory", "local"],
+          "enum": ["none", "memory", "local", "distributed"],
           "default": "none",
-          "description": "Durability mode. `local` keeps executions in an embedded H2 file, so they survive a restart, on a single replica; it needs `store.path`, the file to keep them in."
+          "description": "Durability mode. `local` keeps executions in an embedded H2 file, so they survive a restart, on a single replica; it needs `store.path`, the file to keep them in. `distributed` keeps them in a PostgreSQL database that several replicas share, so any replica answers for a task and takes over the tasks of a replica that stopped; it needs `store.url` and a `sealingKey` the replicas share, and the replicas' clocks no longer matter (leases use the database's time). Each replica opens a pool of `store.poolSize` connections (10 by default): keep replicas times `poolSize` under the database's `max_connections`. The store's type must be the mode's own (`memory`, `h2`, `postgres`), and `distributed` without `store.url` or `sealingKey` is refused when the capability loads; the linter reports it too."
         },
         "store": {
           "$ref": "#/$defs/DurabilityStore"
         },
         "retention": {
-          "type": "string",
-          "pattern": "^P(?!$)(\\d+D)?(T(?=\\d)(\\d+H)?(\\d+M)?(\\d+(\\.\\d+)?S)?)?$",
+          "$ref": "#/$defs/IsoDuration",
           "description": "Task lifetime advertised to clients, as an ISO 8601 duration in days, hours, minutes and seconds (for example `P7D` or `PT12H`); stored executions are not deleted yet."
         },
         "sealingKey": {
@@ -4690,12 +5351,31 @@
       "properties": {
         "type": {
           "type": "string",
-          "enum": ["memory", "h2"],
-          "description": "Store type: `memory` for the `memory` mode, `h2` for the `local` mode. Absent, the mode's own type is used."
+          "enum": ["memory", "h2", "postgres"],
+          "description": "Store type: `memory` for the `memory` mode, `h2` for the `local` mode, `postgres` for the `distributed` mode. Absent, the mode's own type is used."
         },
         "path": {
           "type": "string",
           "description": "File of an embedded store, such as the H2 database of `local`, relative to the working directory; H2 adds its `.mv.db` extension."
+        },
+        "url": {
+          "type": "string",
+          "description": "JDBC URL of a shared store, such as the PostgreSQL database of `distributed` (`jdbc:postgresql://host:5432/database`). Reference a `binds` variable (for example `{{DURABLE_DB_URL}}`). Write no credentials in it: a URL holding an `@` is refused, as `user:password@host` would be; credentials go in `user` and `password`, and a query value with an `@` writes it `%40`."
+        },
+        "user": {
+          "type": "string",
+          "description": "Database user of a shared store. Reference a `binds` variable (for example `{{DURABLE_DB_USER}}`)."
+        },
+        "password": {
+          "type": "string",
+          "description": "Database password of a shared store. Reference a `binds` variable (for example `{{DURABLE_DB_PASSWORD}}`) rather than writing the password here."
+        },
+        "poolSize": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200,
+          "default": 10,
+          "description": "Most connections one replica opens to a shared store (`distributed`). Replicas times `poolSize` must stay under the database's `max_connections`, or lease renewals time out."
         }
       },
       "additionalProperties": false
@@ -4947,6 +5627,576 @@
         "endpoint"
       ],
       "unevaluatedProperties": false
+    },
+    "ConsumedTypedInputParameter": {
+      "description": "Typed input of a contract-described consumed operation (`grpc`, `graphql`, `smithy`): the fields of an MCP tool input, declared inline at every level, plus `wireName`. Values come from the calling step's `with`; an absent optional input is left out of the request, after `default` applies. Its `description` is optional, as on every consumed input: no client sees it, since what a client sees is the description of the exposed input.",
+      "$ref": "#/$defs/McpToolInputParameterBase",
+      "not": {
+        "required": [
+          "schema"
+        ]
+      },
+      "properties": {
+        "items": {
+          "$ref": "#/$defs/McpToolInputSchemaInline"
+        },
+        "properties": {
+          "additionalProperties": {
+            "$ref": "#/$defs/McpToolInputSchemaInline"
+          }
+        },
+        "wireName": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_-]*(\\.[A-Za-z0-9_][A-Za-z0-9_-]*)*$",
+          "description": "Where the value goes in the request when it differs from the key: a field name, or a dotted path into the request. Each segment after the first is a field, a key of a map with string keys, or a member of a union (a protobuf oneof, a GraphQL @oneOf input, a Smithy union): `input.title` fills the `title` field of the `$input` variable, `Key.id.S` the `S` member of the `id` entry of the `Key` map. Inputs may not set different members of one union. Checked against the contract when the capability loads."
+        }
+      },
+      "unevaluatedProperties": false
+    },
+    "ConsumedHeaderParameter": {
+      "description": "Static header (gRPC metadata) sent on every call of a contract-described consumed adapter: a `ConsumedInputParameter` with `in: header` and a `value`, which may take a placeholder from `binds`.",
+      "$ref": "#/$defs/ConsumedInputParameter",
+      "properties": {
+        "in": {
+          "const": "header"
+        }
+      },
+      "required": [
+        "in",
+        "value"
+      ]
+    },
+    "ConsumesGrpc": {
+      "type": "object",
+      "description": "Inline gRPC service adapter. Declares the unary methods of one service a capability may call, callable from steps exactly like a consumed HTTP operation (`call: namespace.procedure`).\n\n**Execution model** \u2014 Binary protobuf over HTTP/2, with the request and response messages taken from a local protobuf descriptor set. The response message becomes a JSON document in the proto3 JSON mapping, which `outputParameters` read with JsonPath. A request or response message is limited to 1 MiB, and an adapter runs at most 128 calls at once: a larger message, or a call beyond that limit, fails with status 429 (`RESOURCE_EXHAUSTED`) raised by Ikanos itself, not by the service. Requires the `ikanos-client-grpc` module at runtime.\n**See also** \u2014 `ConsumesGraphql`, `ConsumesSmithy`.",
+      "properties": {
+        "namespace": {
+          "$ref": "#/$defs/IdentifierKebab",
+          "description": "Unique adapter identifier (kebab-case). Used as the call target."
+        },
+        "type": {
+          "type": "string",
+          "const": "grpc"
+        },
+        "description": {
+          "type": "string",
+          "description": "Description of this upstream service."
+        },
+        "endpoint": {
+          "type": "string",
+          "pattern": "^(https?://[^/]+/?|\\{\\{[A-Za-z0-9_.-]+\\}\\})$",
+          "description": "Authority of the upstream: `https://host:port` (HTTP/2 over TLS, JVM trust settings, host name verified) or `http://host:port` (HTTP/2 without TLS). An `https://` endpoint cannot be reached through a `tunnel` yet. Placeholders are resolved once at load time from `binds`."
+        },
+        "descriptorSet": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Local binary protobuf `FileDescriptorSet` with its imports (`protoc --include_imports --descriptor_set_out`, or `buf build -o`): a relative path, or a relative `file:` URI (`file:///./contracts/x`), inside the directory of the capability file; an absolute path, a `..` that leaves that directory and a symbolic link pointing outside it are refused. Read once at load time, never fetched."
+        },
+        "service": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*$",
+          "description": "Fully qualified service name, `io.example.orders.v1.OrderService`."
+        },
+        "authentication": {
+          "$ref": "#/$defs/ConsumedAuthentication",
+          "not": {
+            "anyOf": [
+              {
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "digest",
+                      "awsSigV4"
+                    ]
+                  }
+                },
+                "required": [
+                  "type"
+                ]
+              },
+              {
+                "properties": {
+                  "type": {
+                    "const": "apikey"
+                  },
+                  "placement": {
+                    "const": "query"
+                  }
+                },
+                "required": [
+                  "type",
+                  "placement"
+                ]
+              }
+            ]
+          },
+          "description": "Credential sent as gRPC metadata on every call: `basic`, `bearer`, or `apikey` in a header. Refused over a plaintext `http://` endpoint unless it is a loopback address or a `tunnel` is set; so is a static `Authorization`, `Proxy-Authorization` or `Cookie` header input, and a static header input whose value comes from a binding."
+        },
+        "tunnel": {
+          "$ref": "#/$defs/TunnelConfig",
+          "description": "Optional reverse-tunnel transport for an upstream behind a firewall."
+        },
+        "inputParameters": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[a-zA-Z0-9-_]+$"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/ConsumedHeaderParameter"
+          },
+          "description": "Static headers sent on every call, keyed by header name. Over a plaintext `http://` endpoint, an `Authorization`, `Proxy-Authorization` or `Cookie` header, or a header whose value comes from a binding, is refused unless the endpoint is a loopback address or a `tunnel` is set; any other header with a literal value is accepted."
+        },
+        "procedures": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[a-zA-Z0-9-]+$"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/ConsumedGrpcProcedure"
+          },
+          "minProperties": 1,
+          "description": "Callable unary methods, keyed by call name (kebab-case)."
+        }
+      },
+      "required": [
+        "namespace",
+        "type",
+        "endpoint",
+        "descriptorSet",
+        "service",
+        "procedures"
+      ],
+      "additionalProperties": false
+    },
+    "ConsumedGrpcProcedure": {
+      "type": "object",
+      "description": "One unary method of a consumed gRPC service.",
+      "properties": {
+        "title": {
+          "type": "string",
+          "description": "Human-readable title."
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "description": {
+          "type": "string",
+          "description": "Local description of the operation, for authors and agents. Never copied from the contract."
+        },
+        "inputParameters": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[a-zA-Z0-9-_]+$"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/ConsumedTypedInputParameter"
+          },
+          "description": "Typed inputs, keyed by name, written into the request by `wireName`."
+        },
+        "outputParameters": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/ConsumedOutputParameter"
+          },
+          "description": "Values extracted with JsonPath from the result document."
+        },
+        "readOnly": {
+          "type": "boolean",
+          "description": "Whether the operation only reads. Derived from the contract when absent. A write may run again after a restart in a durable mode: make it idempotent. A read-only exposed tool, an MCP resource, a REST operation with a safe method (`GET`, `HEAD`, `OPTIONS`, `TRACE`) or a flow with `semantics.safe: true` cannot reach a write: the capability fails to load. gRPC: read-only when the method sets `idempotency_level = NO_SIDE_EFFECTS`."
+        },
+        "timeoutMs": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Call timeout in milliseconds. Default 30000. A timeout fails with 504."
+        },
+        "rpc": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+          "description": "Method name in the adapter's `service`, `GetOrder`. Must be unary."
+        }
+      },
+      "required": [
+        "description",
+        "rpc"
+      ],
+      "additionalProperties": false
+    },
+    "ConsumesGraphql": {
+      "type": "object",
+      "description": "Inline GraphQL API adapter. Declares static GraphQL documents a capability may send, callable from steps exactly like a consumed HTTP operation (`call: namespace.operation`).\n\n**Execution model** \u2014 One GraphQL-over-HTTP `POST` per call, with the step's values as variables: caller input never enters a document. The result document is `data`. A response is read up to 10 MiB: a larger one, or a response that is not a GraphQL result (an HTML page from a proxy, a JSON body with neither `data` nor `errors`), fails with status 502. Requires the `ikanos-client-graphql` module at runtime.\n**See also** \u2014 `ConsumesGrpc`, `ConsumesSmithy`.",
+      "properties": {
+        "namespace": {
+          "$ref": "#/$defs/IdentifierKebab",
+          "description": "Unique adapter identifier (kebab-case). Used as the call target."
+        },
+        "type": {
+          "type": "string",
+          "const": "graphql"
+        },
+        "description": {
+          "type": "string",
+          "description": "Description of this upstream API."
+        },
+        "endpoint": {
+          "type": "string",
+          "pattern": "^(https?://[^/]+(/.*)?|\\{\\{[A-Za-z0-9_.-]+\\}\\})$",
+          "description": "GraphQL endpoint URL, used as is, `https://api.example.com/graphql`. Placeholders are resolved once at load time from `binds`."
+        },
+        "schema": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Local GraphQL SDL file: a relative path, or a relative `file:` URI (`file:///./contracts/x`), inside the directory of the capability file; an absolute path, a `..` that leaves that directory and a symbolic link pointing outside it are refused. With it, every document is validated when the capability loads."
+        },
+        "authentication": {
+          "$ref": "#/$defs/ConsumedAuthentication",
+          "description": "Credential sent on every request."
+        },
+        "tunnel": {
+          "$ref": "#/$defs/TunnelConfig",
+          "description": "Optional reverse-tunnel transport for an upstream behind a firewall."
+        },
+        "inputParameters": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[a-zA-Z0-9-_]+$"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/ConsumedHeaderParameter"
+          },
+          "description": "Static headers sent on every call, keyed by header name."
+        },
+        "operations": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[a-zA-Z0-9-]+$"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/ConsumedGraphqlOperation"
+          },
+          "minProperties": 1,
+          "description": "Callable operations, keyed by call name (kebab-case)."
+        }
+      },
+      "required": [
+        "namespace",
+        "type",
+        "endpoint",
+        "operations"
+      ],
+      "additionalProperties": false
+    },
+    "ConsumedGraphqlOperation": {
+      "type": "object",
+      "description": "One consumed GraphQL operation: a `document`, or named `documents` and the `select` rule choosing one per call.",
+      "properties": {
+        "title": {
+          "type": "string",
+          "description": "Human-readable title."
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "description": {
+          "type": "string",
+          "description": "Local description of the operation, for authors and agents. Never copied from the contract."
+        },
+        "inputParameters": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[a-zA-Z0-9-_]+$"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/ConsumedTypedInputParameter"
+          },
+          "description": "Typed inputs, keyed by name, written into the request by `wireName`."
+        },
+        "outputParameters": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/ConsumedOutputParameter"
+          },
+          "description": "Values extracted with JsonPath from the result document."
+        },
+        "readOnly": {
+          "type": "boolean",
+          "description": "Whether the operation only reads. Derived from the contract when absent. A write may run again after a restart in a durable mode: make it idempotent. A read-only exposed tool, an MCP resource, a REST operation with a safe method (`GET`, `HEAD`, `OPTIONS`, `TRACE`) or a flow with `semantics.safe: true` cannot reach a write: the capability fails to load. GraphQL: read-only when every document is a `query`."
+        },
+        "timeoutMs": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Call timeout in milliseconds. Default 30000. A timeout fails with 504."
+        },
+        "document": {
+          "type": "string",
+          "minLength": 1,
+          "description": "One GraphQL document, a `query` or a `mutation`. Static: values reach it only as variables."
+        },
+        "documents": {
+          "type": "object",
+          "minProperties": 2,
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Named documents, one of which `select` chooses per call."
+        },
+        "select": {
+          "$ref": "#/$defs/GraphqlSelect"
+        },
+        "operationName": {
+          "type": "string",
+          "description": "Operation to run when a document defines several."
+        },
+        "partialData": {
+          "type": "string",
+          "enum": [
+            "fail",
+            "allow"
+          ],
+          "default": "fail",
+          "description": "What to do with a response that has `errors` and some `data`: `fail` the step, or `allow` the data."
+        }
+      },
+      "required": [
+        "description"
+      ],
+      "oneOf": [
+        {
+          "required": [
+            "document"
+          ],
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "documents"
+                ]
+              },
+              {
+                "required": [
+                  "select"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "required": [
+            "documents",
+            "select"
+          ],
+          "not": {
+            "required": [
+              "document"
+            ]
+          }
+        }
+      ],
+      "additionalProperties": false
+    },
+    "GraphqlSelect": {
+      "type": "object",
+      "description": "Chooses a document per call: `then` when the input named by `when` is present and not null, `else` otherwise.",
+      "properties": {
+        "when": {
+          "type": "string",
+          "description": "Name of the input tested."
+        },
+        "then": {
+          "type": "string",
+          "description": "Document used when the input is present."
+        },
+        "else": {
+          "type": "string",
+          "description": "Document used otherwise."
+        }
+      },
+      "required": [
+        "when",
+        "then",
+        "else"
+      ],
+      "additionalProperties": false
+    },
+    "ConsumesSmithy": {
+      "type": "object",
+      "description": "Inline Smithy service adapter. Declares the operations of one Smithy service a capability may call, callable from steps exactly like a consumed HTTP operation (`call: namespace.operation`).\n\n**Execution model** \u2014 smithy-java's dynamic client loads a local Smithy model and calls the service in its own protocol (restJson1, awsJson1.0/1.1, restXml, awsQuery, rpcv2Cbor, rpcv2Json). The output structure becomes the result document. Streaming operations, whose input or output has a `@streaming` member (a streaming blob or an event stream), are not supported: the capability fails to load. Requires the `ikanos-client-smithy` module at runtime.\n**See also** \u2014 `ConsumesGrpc`, `ConsumesGraphql`.",
+      "properties": {
+        "namespace": {
+          "$ref": "#/$defs/IdentifierKebab",
+          "description": "Unique adapter identifier (kebab-case). Used as the call target."
+        },
+        "type": {
+          "type": "string",
+          "const": "smithy"
+        },
+        "description": {
+          "type": "string",
+          "description": "Description of this upstream service."
+        },
+        "baseUri": {
+          "type": "string",
+          "pattern": "^(https?://[^/]+(/[^{]*)?|\\{\\{[A-Za-z0-9_.-]+\\}\\})$",
+          "description": "Endpoint of the service, under which the protocol builds paths. Overrides any endpoint rule set of the model. Placeholders are resolved once at load time from `binds`."
+        },
+        "model": {
+          "description": "Local Smithy model: an IDL (`.smithy`) or JSON AST (`.json`) file, or a list of them, each a relative path, or a relative `file:` URI (`file:///./contracts/x`), inside the directory of the capability file; an absolute path, a `..` that leaves that directory and a symbolic link pointing outside it are refused.",
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          ]
+        },
+        "service": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*#[A-Za-z_][A-Za-z0-9_]*$",
+          "description": "Service shape ID, `example.weather#Weather`."
+        },
+        "protocol": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*#[A-Za-z_][A-Za-z0-9_]*$",
+          "description": "Protocol trait shape ID, `aws.protocols#restJson1`. Required when the service declares several."
+        },
+        "authentication": {
+          "$ref": "#/$defs/ConsumedAuthentication",
+          "not": {
+            "anyOf": [
+              {
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "digest"
+                    ]
+                  }
+                },
+                "required": [
+                  "type"
+                ]
+              },
+              {
+                "properties": {
+                  "type": {
+                    "const": "apikey"
+                  },
+                  "placement": {
+                    "const": "query"
+                  }
+                },
+                "required": [
+                  "type",
+                  "placement"
+                ]
+              }
+            ]
+          },
+          "description": "Credential sent on every request: `basic`, `bearer`, `apikey` in a header, or `awsSigV4`."
+        },
+        "tunnel": {
+          "$ref": "#/$defs/TunnelConfig",
+          "description": "Optional reverse-tunnel transport for an upstream behind a firewall."
+        },
+        "inputParameters": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[a-zA-Z0-9-_]+$"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/ConsumedHeaderParameter"
+          },
+          "description": "Static headers sent on every call, keyed by header name."
+        },
+        "operations": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[a-zA-Z0-9-]+$"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/ConsumedSmithyOperation"
+          },
+          "minProperties": 1,
+          "description": "Callable operations, keyed by call name (kebab-case)."
+        }
+      },
+      "required": [
+        "namespace",
+        "type",
+        "baseUri",
+        "model",
+        "service",
+        "operations"
+      ],
+      "additionalProperties": false
+    },
+    "ConsumedSmithyOperation": {
+      "type": "object",
+      "description": "One operation of a consumed Smithy service.",
+      "properties": {
+        "title": {
+          "type": "string",
+          "description": "Human-readable title."
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "description": {
+          "type": "string",
+          "description": "Local description of the operation, for authors and agents. Never copied from the contract."
+        },
+        "inputParameters": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[a-zA-Z0-9-_]+$"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/ConsumedTypedInputParameter"
+          },
+          "description": "Typed inputs, keyed by name, written into the request by `wireName`."
+        },
+        "outputParameters": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/ConsumedOutputParameter"
+          },
+          "description": "Values extracted with JsonPath from the result document."
+        },
+        "readOnly": {
+          "type": "boolean",
+          "description": "Whether the operation only reads. Derived from the contract when absent. A write may run again after a restart in a durable mode: make it idempotent. A read-only exposed tool, an MCP resource, a REST operation with a safe method (`GET`, `HEAD`, `OPTIONS`, `TRACE`) or a flow with `semantics.safe: true` cannot reach a write: the capability fails to load. Smithy: read-only when the operation has `@readonly`."
+        },
+        "timeoutMs": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Call timeout in milliseconds. Default 30000. A timeout fails with 504."
+        },
+        "operation": {
+          "type": "string",
+          "pattern": "^([A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*#)?[A-Za-z_][A-Za-z0-9_]*$",
+          "description": "Operation shape name in the service, `GetCurrentForecast`, or a full shape ID."
+        }
+      },
+      "required": [
+        "description",
+        "operation"
+      ],
+      "additionalProperties": false
     }
   }
 }
